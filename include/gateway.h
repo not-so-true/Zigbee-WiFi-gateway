@@ -3,19 +3,21 @@
 
 #include "esp_netif_ip_addr.h"
 
-#define GATEWAY_HASH_SIZE    128  // potęga 2 (min. 2x większa niż ZB_MAX_DEVICES)
-#define GATEWAY_HASH_MASK    (GATEWAY_HASH_SIZE - 1) // musi być mniejsze niż 0xFF = 255
+#define GATEWAY_HASH_SIZE   128  // potęga 2 (min. 2x większa niż ZB_MAX_DEVICES)
+#define GATEWAY_HASH_MASK   (GATEWAY_HASH_SIZE - 1) // musi być mniejsze niż 0xFF = 255
 
-#define GATEWAY_HASH_EMPTY    0xFF // slot nigdy nieużywany (kończy wyszukiwanie)
-#define GATEWAY_HASH_DELETED  0xFE // slot po usuniętym elemencie (pomijany przez wyszukiwanie)
+#define GATEWAY_HASH_EMPTY      0xFF // slot nigdy nieużywany (kończy wyszukiwanie)
+#define GATEWAY_HASH_DELETED    0xFE // slot po usuniętym elemencie (pomijany przez wyszukiwanie)
 
-#define GATEWAY_NAMESPACE "gateway"
+#define GATEWAY_NAMESPACE   "gateway"
 
 typedef struct zigbee_device_s {
     bool is_active : 1;
-    uint16_t not_used : 15;
+    uint8_t not_used : 7;
+    uint8_t ep_count;
     uint16_t short_addr;
     uint64_t ieee_addr;
+    uint8_t* ep_list;
 } zigbee_device_t;
 
 extern zigbee_device_t device_list[];

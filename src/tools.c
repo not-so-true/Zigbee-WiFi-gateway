@@ -1,7 +1,7 @@
 #include "config.h"
 #include "tools.h"
 
-led_strip_handle_t led;
+static led_strip_handle_t led;
 
 
 
@@ -51,10 +51,13 @@ void led_init(void) {
 }
 
 void led_blink_task(void* pvParameters) {
-    led_strip_handle_t led = (led_strip_handle_t) pvParameters;
     program_state_t program_state = IDLE;
     BaseType_t check = pdFALSE;
     TickType_t timeout = 0;
+
+    led_init();
+
+    xEventGroupSetBits(event_group, SYSTEM_BIT);
 
     while (1) {
         switch (program_state) {
@@ -76,6 +79,8 @@ void led_blink_task(void* pvParameters) {
         check = xQueueReceive(program_state_queue, &program_state, timeout);
         if (check == pdTRUE) timeout = 0;
     }
+
+    vTaskDelete(NULL);
 }
 
 void program_state_post(program_state_t state) {
@@ -96,13 +101,15 @@ esp_err_t tools_save_to_nvs(const char* namespace, const char* key, const void* 
     esp_err_t err = ESP_OK;
 
     err = nvs_open(namespace, NVS_READWRITE, &handle);
-    if (err != ESP_OK) return err;
+    ESP_RETURN_ON_ERROR(err, TAG_SYSTEM, "Opening NVS %s namespace failed: %s", namespace, esp_err_to_name(err));
 
     err = nvs_set_blob(handle, key, data, *size);
 
     if (err == ESP_OK) err = nvs_commit(handle);
-
+    
     nvs_close(handle);
+    ESP_RETURN_ON_ERROR(err, TAG_SYSTEM, "Saving %s to NVS failed: %s", key, esp_err_to_name(err));
+
     return err;
 }
 
@@ -111,10 +118,12 @@ esp_err_t tools_read_from_nvs(const char* namespace, const char* key, void* data
     esp_err_t err = ESP_OK;
 
     err = nvs_open(namespace, NVS_READWRITE, &handle);
-    if (err != ESP_OK) return err;
+    ESP_RETURN_ON_ERROR(err, TAG_SYSTEM, "Opening NVS %s namespace failed: %s", namespace, esp_err_to_name(err));
 
     err = nvs_get_blob(handle, key, data, size);
 
     nvs_close(handle);
+    ESP_RETURN_ON_ERROR(err, TAG_SYSTEM, "Reading %s from NVS failed: %s", key, esp_err_to_name(err));
+
     return err;
 }

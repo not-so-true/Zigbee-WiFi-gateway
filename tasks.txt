@@ -1,7 +1,7 @@
 - [gateway.c] verify map init
+- [gateway.c] make API thread safe
 
 - [gateway.c] IPv6 network choice (dynamic or not)
-- [zigbee.c/esp_zb_app_signal_handler] understand parameters and write switch
 - [wifi.c/netif_handler] wifi reconnection system
 - [wifi.c] adding ntp server, time synchronisation and change of time cluster 
            attribute to EZB_ZCL_TIME_TIME_STATUS_SYNCHRONIZED

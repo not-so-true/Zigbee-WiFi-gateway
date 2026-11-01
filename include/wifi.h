@@ -5,12 +5,14 @@
 #include "esp_wifi.h"
 #include "nvs_flash.h"
 
-// #define WIFI_SSID "Kamil's Galaxy S23+"
-// #define WIFI_PASS "1234abcd"
-#define WIFI_SSID "Network 2 2,4G"
-#define WIFI_PASS "Kamil2004"
+#define WIFI_SSID "Konwaliowa 19D"
+#define WIFI_PASS "MK1234ak"
+
 // #define WIFI_SSID "Honor Magic V6"
 // #define WIFI_PASS "1234abcd"
+
+// #define WIFI_SSID "ZTE T3000"
+// #define WIFI_PASS "SwietaRodzinka36"
 
 extern esp_netif_t* wifi_netif;
 

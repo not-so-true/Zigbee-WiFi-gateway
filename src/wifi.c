@@ -22,8 +22,6 @@ void wifi_init(void) {
 
     esp_event_handler_instance_register(WIFI_EVENT, ESP_EVENT_ANY_ID, &wifi_handler, NULL, NULL);
     esp_event_handler_instance_register(IP_EVENT, ESP_EVENT_ANY_ID, &ip_handler, NULL, NULL);
-    
-    ESP_ERROR_CHECK(esp_wifi_start());
 
     ESP_LOGI(TAG_WIFI, "Initialized successfully");
 }
@@ -64,8 +62,16 @@ void ip_handler(void* arg, esp_event_base_t event_base, int32_t event_id, void* 
         break;
     }
     case IP_EVENT_GOT_IP6: {
+        ip_event_got_ip6_t* got_ip6_event = (ip_event_got_ip6_t*) event_data;
+        esp_ip6_addr_t ip6 = got_ip6_event->ip6_info.ip;
+
+        if (esp_netif_ip6_get_addr_type(&ip6) == ESP_IP6_ADDR_IS_UNIQUE_LOCAL) {
+            // wszystkie adresy to łapie
+        }
+
         break;
     }
+    
     case IP_EVENT_TX_RX: {
         ESP_LOGI(TAG_WIFI, "IP packet received/transmitted");
         break;

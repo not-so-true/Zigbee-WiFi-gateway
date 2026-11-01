@@ -85,14 +85,14 @@ void gateway_map_init(void) {
 }
 
 void gateway_ieee_from_ipv6(uint64_t* ieee_addr, const esp_ip6_addr_t* ipv6_addr) {
-    *ieee_addr = __ntohl(((uint64_t) ipv6_addr->addr[2] ^ 0x02000000) << 32);
-    *ieee_addr = __ntohl(*ieee_addr | ipv6_addr->addr[3]);
+    *ieee_addr = ((uint64_t) __ntohl(ipv6_addr->addr[2]) ^ 0x02000000) << 32;
+    *ieee_addr |= ((uint64_t) __ntohl(ipv6_addr->addr[3]));
 }
 
 void gateway_ipv6_from_ieee(esp_ip6_addr_t* ipv6_addr, const uint64_t* ieee_addr) {
-    ipv6_addr->addr[0] = __htonl(0xfd95a8be);
-    ipv6_addr->addr[1] = __htonl(0x83b25788);
-    ipv6_addr->addr[2] = __htonl(((uint32_t) (*ieee_addr >> 32)) ^ 0x02000000);
+    ipv6_addr->addr[0] = __htonl(0xfe800000);
+    ipv6_addr->addr[1] = __htonl(0x00000000);
+    ipv6_addr->addr[2] = __htonl((uint32_t) (*ieee_addr >> 32 ^ 0x02000000));
     ipv6_addr->addr[3] = __htonl((uint32_t) (*ieee_addr));
 }
 
@@ -107,7 +107,7 @@ const zigbee_device_t* gateway_find_device_by_short(uint16_t short_addr) {
 }
 
 void gateway_map_update(void) {
-    
+    // rescan urządzeń i update pola is_active
 }
 
 esp_err_t gateway_map_insert(uint64_t ieee_addr, uint16_t short_addr) {
@@ -160,8 +160,7 @@ esp_err_t gateway_map_remove_by_ieee(uint64_t ieee_addr) {
     hash_ieee[ieee_slot] = GATEWAY_HASH_DELETED;
 
     int short_slot = hash_find_slot_in_short(device_list[idx].short_addr);
-    if (short_slot >= 0)
-        hash_short[short_slot] = GATEWAY_HASH_DELETED;
+    if (short_slot >= 0) hash_short[short_slot] = GATEWAY_HASH_DELETED;
 
     // oznaczenie urządzenia jako usunięte
     device_list[idx].ieee_addr = 0;
@@ -185,9 +184,8 @@ esp_err_t gateway_restore_map(void) {
 
     size_t size = sizeof(device_list);
     err = tools_read_from_nvs(GATEWAY_NAMESPACE, "device_list", device_list, &size);
-    if (err != ESP_OK) return err;
-
-    gateway_map_update();
+    
+    if (err == ESP_OK) gateway_map_update();
     
     return err;
 }
@@ -197,6 +195,6 @@ esp_err_t gateway_save_map(void) {
 
     size_t size = sizeof(device_list);
     err = tools_save_to_nvs(GATEWAY_NAMESPACE, "device_list", device_list, &size);
-
+    
     return err;
 }

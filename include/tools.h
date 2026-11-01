@@ -5,8 +5,6 @@
 
 #define LED_GPIO_PIN 8
 
-extern led_strip_handle_t led;
-
 void led_init(void);
 
 void led_blink_task(void* pvParameters);

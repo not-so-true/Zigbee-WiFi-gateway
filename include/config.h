@@ -11,19 +11,24 @@
 #include "esp_check.h"
 #include "esp_event.h"
 #include "nvs_flash.h"
-#include "esp_coexist.h"
 
-#define SYSTEM_BIT BIT0
-#define ZIGBEE_BIT BIT1
-#define WIFI_BIT BIT2
-#define OTHER_BIT BIT3
+#define SYSTEM_BIT  BIT0
+#define ZIGBEE_BIT  BIT1
+#define WIFI_BIT    BIT2
+#define MATTER_BIT  BIT3
+#define OTHER_BIT   BIT4
 
-static const char* TAG_SYSTEM = "---> SYSTEM";
-static const char* TAG_LED = "---> LED";
-static const char* TAG_WIFI = "---> WIFI";
-static const char* TAG_ZIGBEE = "---> ZIGBEE";
+static const char* TAG_SYSTEM   = "---> SYSTEM";
+static const char* TAG_LED      = "---> LED";
+static const char* TAG_WIFI     = "---> WIFI";
+static const char* TAG_ZIGBEE   = "---> ZIGBEE";
 
-typedef enum {IDLE, DONE, PROCESSING, ERROR} program_state_t;
+typedef enum program_state_e {
+    IDLE, 
+    DONE, 
+    PROCESSING, 
+    ERROR
+} program_state_t;
 
 extern EventGroupHandle_t event_group;
 extern QueueHandle_t program_state_queue;
