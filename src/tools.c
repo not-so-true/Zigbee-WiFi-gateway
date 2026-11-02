@@ -52,7 +52,6 @@ void led_init(void) {
 
 void led_blink_task(void* pvParameters) {
     program_state_t program_state = IDLE;
-    BaseType_t check = pdFALSE;
     TickType_t timeout = 0;
 
     led_init();
@@ -76,8 +75,7 @@ void led_blink_task(void* pvParameters) {
             break;
         }
 
-        check = xQueueReceive(program_state_queue, &program_state, timeout);
-        if (check == pdTRUE) timeout = 0;
+        if (xQueueReceive(program_state_queue, &program_state, timeout) == pdTRUE) timeout = 0;
     }
 
     vTaskDelete(NULL);

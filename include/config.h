@@ -31,6 +31,12 @@ typedef enum program_state_e {
 } program_state_t;
 
 extern EventGroupHandle_t event_group;
+
+extern TaskHandle_t    led_blink_handle;
+extern TaskHandle_t    zigbee_stack_handle;
+extern TaskHandle_t    wifi_tx_handle;
+extern TaskHandle_t    wifi_rx_handle;
+
 extern QueueHandle_t program_state_queue;
 extern TimerHandle_t program_state_timer;
 

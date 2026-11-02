@@ -27,22 +27,22 @@
     x == 0x0000 || x == 0x0003 || \
     x == 0x0019 || x == 0x1000
 
-typedef struct {
-    uint64_t ieee_addr;       // Rozwiązany 64-bitowy MAC nadawcy
-    uint16_t short_addr;      // 16-bitowy adres nadawcy
-    uint16_t profile_id;      // np. 0x0104 (HA)
-    uint16_t cluster_id;      // ID klastra (np. 0x0006, 0x0402)
+typedef struct __attribute__((packed)) {
+    uint64_t ieee_addr;
+    uint16_t short_addr;
+    uint16_t profile_id;
+    uint16_t cluster_id;
     uint16_t manuf_code;      // Kod producenta (jeśli manuf_specific == 1)
     uint8_t  src_ep;          // Endpoint źródłowy
-    uint8_t  dst_ep;          // Endpoint docelowy (1)
+    uint8_t  dst_ep;          // Endpoint docelowy
     uint8_t  frame_type : 2;  // 0 = Global (Profile-wide), 1 = Cluster-specific
     uint8_t  manuf_spec : 1;
     uint8_t  direction : 1;   // Kierunek (Client->Server lub Server->Client)
     uint8_t  not_used : 4;
-    uint8_t  tsn;             // Transaction Sequence Number (do zmapowania na Exchange ID)
-    uint8_t  cmd_id;          // ID komendy ZCL (np. 0x0A = Report, 0x01 = ReadRsp)
-    uint16_t length;          // Długość surowego ładunku ZCL
-    uint8_t  payload[ZIGBEE_MAX_PAYLOAD]; // Surowe bajty ZCL Payload
+    uint8_t  tsn;             // Transaction Sequence Number
+    uint8_t  cmd_id;          // ID komendy ZCL
+    uint16_t length;          // Długość payloadu ZCL
+    uint8_t  payload[ZIGBEE_MAX_PAYLOAD];
 } zigbee_msg_t;
 
 extern QueueHandle_t zigbee_msg_queue;

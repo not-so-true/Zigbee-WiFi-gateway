@@ -7,8 +7,14 @@
 #include "esp_coexist.h"
 
 EventGroupHandle_t event_group;
-QueueHandle_t program_state_queue;
-TimerHandle_t program_state_timer;
+
+TaskHandle_t    led_blink_handle;
+TaskHandle_t    zigbee_stack_handle;
+TaskHandle_t    wifi_tx_handle;
+TaskHandle_t    wifi_rx_handle;
+
+QueueHandle_t   program_state_queue;
+TimerHandle_t   program_state_timer;
 
 void app_main(void) {
     ESP_ERROR_CHECK(nvs_flash_erase_partition("zb_storage")); // tylko dla testów!
@@ -22,20 +28,27 @@ void app_main(void) {
 
     event_group = xEventGroupCreate();
 
-    xTaskCreate(led_blink_task, "led_blink", 3072, NULL, 2, NULL);
+    xTaskCreate(led_blink_task, "led_blink", 3072, NULL, 2, &led_blink_handle);
 
+    // oczekiwanie na uruchomienie systemu sygnalizacji LED
     xEventGroupWaitBits(event_group, SYSTEM_BIT, pdTRUE, pdTRUE, portMAX_DELAY);
-    xTaskCreate(zigbee_stack_task, "zigbee_stack", 8192, NULL, 12, NULL);
 
-    // odczekanie na formację sieci Zigbee, ze względu na wymagające skanowanie kanałów
+    zigbee_init();
+
+    xTaskCreate(zigbee_stack_task, "zigbee_stack", 8192, NULL, 10, &zigbee_stack_handle);
+
+    // oczekiwanie na formację sieci Zigbee, ze względu na wymagające skanowanie kanałów
     xEventGroupWaitBits(event_group, ZIGBEE_BIT, pdTRUE, pdTRUE, portMAX_DELAY);
     zigbee_print_network_info();
 
-    xTaskCreate(matter_stack_task, "matter_stack", 6144, NULL, 8, NULL);
+    wifi_init();
 
-    // odczekanie na uruchomienie interfejsu i podłączenie do sieci WiFi
+    // oczekiwanie na uruchomienie interfejsu i podłączenie do sieci WiFi
     xEventGroupWaitBits(event_group, WIFI_BIT, pdTRUE, pdTRUE, portMAX_DELAY);
     wifi_print_network_info();
+
+    xTaskCreate(wifi_tx_task, "wifi_tx", 6144, NULL, 8, &wifi_tx_handle);
+    //xTaskCreate(wifi_rx_task, "wifi_rx", 6144, NULL, 12, &wifi_rx_handle);
 
     zigbee_start_pairing();
 

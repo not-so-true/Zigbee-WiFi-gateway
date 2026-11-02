@@ -10,7 +10,7 @@ static uint16_t pending_operations;
 
 
 
-static esp_err_t  zigbee_init_descriptors(void) {
+static esp_err_t zigbee_init_descriptors(void) {
     ezb_zcl_basic_cluster_server_config_t basic_cfg = {
         .zcl_version = EZB_ZCL_BASIC_ZCL_VERSION_DEFAULT_VALUE,
         .power_source = EZB_ZCL_BASIC_POWER_SOURCE_DC_SOURCE
@@ -113,17 +113,19 @@ static void zdo_simple_desc_callback(const ezb_zdo_simple_desc_req_result_t *res
         .user_ctx   = pending
     };
 
-    // for (uint16_t i = 0; i < desc.app_input_cluster_count + desc.app_output_cluster_count; i++) {
-    //     req.field.cluster_id = desc.app_cluster_list[i];
+    for (uint16_t i = 0; i < desc.app_input_cluster_count + desc.app_output_cluster_count; i++) {
+        req.field.cluster_id = desc.app_cluster_list[i];
         
-    //     if (CLUSTERS_NOT_TO_BIND(req.field.cluster_id)) continue;
+        if (CLUSTERS_NOT_TO_BIND(req.field.cluster_id)) continue;
         
-    //     ezb_zdo_bind_req(&req);
+        ezb_zdo_bind_req(&req);
+        vTaskDelay(pdMS_TO_TICKS(10));
 
-    //     *pending += 1;
-    // }
-    req.field.cluster_id = 0x0006;   
-    ezb_zdo_bind_req(&req);
+        *pending += 1;
+    }
+
+    // req.field.cluster_id = 0x0006;
+    // ezb_zdo_bind_req(&req);
 }
 
 static void zdo_active_ep_callback(const ezb_zdo_active_ep_req_result_t *result, void *user_ctx) {
@@ -225,14 +227,12 @@ void zigbee_init(void) {
     //ezb_aps_secur_enable_distributed_security(false);
     ezb_bdb_set_primary_channel_set(ZIGBEE_PRIMARY_CHANNELS);
 
-    zigbee_msg_queue = xQueueCreate(12, sizeof(zigbee_msg_t));
+    zigbee_msg_queue = xQueueCreate(10, sizeof(zigbee_msg_t));
 
     ESP_LOGI(TAG_ZIGBEE, "Initialized successfully");
 }
 
 void zigbee_stack_task(void* pvParameters) {
-    zigbee_init();
-
     program_state_post(PROCESSING);
     ESP_ERROR_CHECK(esp_zigbee_start(false));
 
@@ -338,18 +338,20 @@ bool zigbee_handler(const ezb_app_signal_t* signal) {
         gateway_map_insert(params.device_addr.u64, params.short_addr);
 
         ESP_LOGI(TAG_ZIGBEE, "========== NEW DEVICE =========");
-        ESP_LOGI(TAG_ZIGBEE, "short addr: 0x%04x", params.short_addr);
+        ESP_LOGI(TAG_ZIGBEE, "short addr: 0x%04X", params.short_addr);
         ESP_LOGI(TAG_ZIGBEE, "IEEE addr:  " IEEESTR, IEEE2STR(params.device_addr.u64));
         ESP_LOGI(TAG_ZIGBEE, "IPv6 addr:  " IPV6STR, IPV62STR(ipv6));
         ESP_LOGI(TAG_ZIGBEE, "===============================");
-
-        program_state_post(DONE);
         break;
     }
     case EZB_ZDO_SIGNAL_DEVICE_AUTHORIZED: {
         ezb_zdo_signal_device_authorized_params_t params = *((ezb_zdo_signal_device_authorized_params_t *)ezb_app_signal_get_params(signal));
         
-        if (params.status == EZB_ZDO_AUTH_STATUS_SUCCESS) zigbee_start_interview(params.short_addr);
+        if (params.status == EZB_ZDO_AUTH_STATUS_SUCCESS) {
+            program_state_post(DONE);
+            zigbee_start_interview(params.short_addr);
+        }
+
         break;
     }
     case EZB_ZDO_SIGNAL_DEVICE_UNAVAILABLE: { // urządzenie nieosiągalne
@@ -443,6 +445,7 @@ bool zigbee_frame_handler(const ezb_zcl_raw_frame_t *raw_frame) {
     }
 
     xQueueSend(zigbee_msg_queue, &msg, 0);
+    program_state_post(PROCESSING);
 
     if (frame_control.disable_def_resp == 1) return true;
     
