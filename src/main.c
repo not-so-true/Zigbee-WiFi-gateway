@@ -1,7 +1,7 @@
 #include "config.h"
 #include "tools.h"
-#include "wifi.h"
 #include "zigbee.h"
+#include "wifi.h"
 #include "matter.h"
 
 #include "esp_coexist.h"
@@ -17,7 +17,11 @@ QueueHandle_t   program_state_queue;
 TimerHandle_t   program_state_timer;
 
 void app_main(void) {
-    ESP_ERROR_CHECK(nvs_flash_erase_partition("zb_storage")); // tylko dla testów!
+    /* ----------- tylko dla testów! ----------- */
+    ESP_ERROR_CHECK(nvs_flash_erase_partition("zb_storage"));
+    esp_log_level_set(TAG_ZIGBEE, ESP_LOG_DEBUG);
+    esp_log_level_set(TAG_WIFI, ESP_LOG_DEBUG);
+    /* ----------------------------------------- */
 
     vTaskDelay(pdMS_TO_TICKS(5000));
 
@@ -48,12 +52,12 @@ void app_main(void) {
     wifi_print_network_info();
 
     xTaskCreate(wifi_tx_task, "wifi_tx", 6144, NULL, 8, &wifi_tx_handle);
-    //xTaskCreate(wifi_rx_task, "wifi_rx", 6144, NULL, 12, &wifi_rx_handle);
+    xTaskCreate(wifi_rx_task, "wifi_rx", 6144, NULL, 12, &wifi_rx_handle);
 
     zigbee_start_pairing();
 
     while (1) {
-        vTaskDelay(pdMS_TO_TICKS(40000));
+        vTaskDelay(pdMS_TO_TICKS(60000));
 
         zigbee_print_network_info();
         wifi_print_network_info();

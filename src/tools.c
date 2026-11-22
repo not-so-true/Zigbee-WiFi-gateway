@@ -83,7 +83,7 @@ void led_blink_task(void* pvParameters) {
 
 void program_state_post(program_state_t state) {
     xQueueSend(program_state_queue, &state, 0);
-    if (state == DONE)
+    if (state == DONE || state == ERROR)
         xTimerReset(program_state_timer, 0);
     else
         xTimerStop(program_state_timer, 0);

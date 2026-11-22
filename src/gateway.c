@@ -1,6 +1,7 @@
 #include "config.h"
 #include "gateway.h"
 #include "zigbee.h"
+#include "wifi.h"
 #include "tools.h"
 
 zigbee_device_t device_list[ZIGBEE_MAX_DEVICES];
@@ -96,12 +97,12 @@ void gateway_ipv6_from_ieee(esp_ip6_addr_t* ipv6_addr, const uint64_t* ieee_addr
     ipv6_addr->addr[3] = __htonl((uint32_t) (*ieee_addr));
 }
 
-const zigbee_device_t* gateway_find_device_by_ieee(uint64_t ieee_addr) {
+zigbee_device_t* gateway_find_device_by_ieee(uint64_t ieee_addr) {
     int slot = hash_find_slot_in_ieee(ieee_addr);
     return (slot >= 0) ? &device_list[hash_ieee[slot]] : NULL;
 }
 
-const zigbee_device_t* gateway_find_device_by_short(uint16_t short_addr) {
+zigbee_device_t* gateway_find_device_by_short(uint16_t short_addr) {
     int slot = hash_find_slot_in_short(short_addr);
     return (slot >= 0) ? &device_list[hash_short[slot]] : NULL;
 }
@@ -163,9 +164,20 @@ esp_err_t gateway_map_remove_by_ieee(uint64_t ieee_addr) {
     if (short_slot >= 0) hash_short[short_slot] = GATEWAY_HASH_DELETED;
 
     // oznaczenie urządzenia jako usunięte
-    device_list[idx].ieee_addr = 0;
+    device_list[idx].ieee_addr  = 0;
     device_list[idx].short_addr = 0;
-    device_list[idx].is_active = false;
+    device_list[idx].is_active  = false;
+
+    // for (uint16_t i = 0; i < device_list[idx].ep_count; i++)
+    //     memset(device_list[idx].ep_list + i, 0, sizeof(zigbee_endpoint_t));
+    
+    // device_list[idx].ep_count = 0;
+    // device_list[idx].ep_list  = 0;
+
+    esp_ip6_addr_t ipv6 = {0};
+    gateway_ipv6_from_ieee(&ipv6 ,&ieee_addr);
+
+    esp_netif_remove_ip6_address(wifi_netif, &ipv6);
 
     return ESP_OK;
 }

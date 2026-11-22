@@ -1,50 +1,40 @@
 #include "config.h"
-#include "wifi.h"
-#include "zigbee.h"
 #include "gateway.h"
+#include "zigbee.h"
+#include "wifi.h"
 #include "tools.h"
 
 esp_netif_t* wifi_netif;
-QueueHandle_t wifi_msg_queue;
+QueueHandle_t zigbee_tx_raw_queue;
 
 static ip_addr_t server_ip;
-static struct udp_pcb* udp_pcb = NULL;
+static struct udp_pcb* udp_raw_socket = NULL;
+static struct udp_pcb* udp_matter_socket = NULL;
 
 
 
-// Callback wywoływany w kontekście wątku lwIP (tiT) w momencie odebrania pakietu UDP
-static void udp_rx_callback(void *arg, struct udp_pcb *pcb, struct pbuf *p, const ip_addr_t *addr, u16_t port) {
-    // if (p == NULL) return;
+/* 
+inicjalizacja socketów UDP, należy wywołać razem z udp_set_server()!
+*/
+static esp_err_t udp_socket_init(void) {
+    esp_err_t err = ESP_FAIL;
 
-    // // Weryfikacja minimalnego rozmiaru nagłówka (8 bajtów przed payloadem)
-    // if (p->tot_len >= offsetof(udp_zb_packet_t, payload)) {
-    //     wifi_rx_item_t item = {0};
-
-    //     // 1. Wyciągnij docelowy adres IPv6, na który uderzył klient z sieci Wi-Fi
-    //     const ip6_addr_t *dest_ip6 = ip6_current_dest_addr();
-    //     memcpy(item.dst_ipv6.addr, dest_ip6->addr, sizeof(item.dst_ipv6.addr));
-
-    //     // 2. Skopiuj dane z bufora pbuf do struktury
-    //     uint16_t copy_len = (p->tot_len > sizeof(udp_zb_packet_t)) ? sizeof(udp_zb_packet_t) : p->tot_len;
-    //     pbuf_copy_partial(p, &item.pkt, copy_len, 0);
-
-    //     // 3. Przekaż do tasku wifi_rx_task
-    //     xQueueSend(wifi_msg_queue, &item, 0);
-    // }
-
-    // pbuf_free(p); // Obowiązkowe zwolnienie bufora lwIP
-}
-
-// należy wywołać razem z udp_set_server()
-static void udp_socket_init(void) {
     LOCK_TCPIP_CORE();
-    udp_pcb = udp_new_ip_type(IPADDR_TYPE_V6);
+    udp_raw_socket      = udp_new_ip_type(IPADDR_TYPE_V6);
+    udp_matter_socket   = udp_new_ip_type(IPADDR_TYPE_V6);
 
-    if (udp_pcb != NULL) {
-        udp_bind(udp_pcb, IP6_ADDR_ANY, WIFI_UDP_PORT);
-        udp_recv(udp_pcb, udp_rx_callback, NULL);
+    if (udp_raw_socket != NULL && udp_matter_socket != NULL) {
+        udp_bind(udp_raw_socket, IP6_ADDR_ANY, WIFI_RAW_PORT);
+        udp_recv(udp_raw_socket, udp_rx_callback, NULL);
+
+        udp_bind(udp_matter_socket, IP6_ADDR_ANY, WIFI_MATTER_PORT);
+        udp_recv(udp_matter_socket, udp_rx_callback, NULL);
+        
+        err = ESP_OK;
     }
     UNLOCK_TCPIP_CORE();
+
+    return err;
 }
 
 
@@ -68,12 +58,14 @@ void wifi_init(void) {
     esp_event_handler_instance_register(WIFI_EVENT, ESP_EVENT_ANY_ID, &wifi_handler, NULL, NULL);
     esp_event_handler_instance_register(IP_EVENT, ESP_EVENT_ANY_ID, &ip_handler, NULL, NULL);
 
-    udp_socket_init();
+    ESP_ERROR_CHECK(udp_socket_init());
+    
     udp_set_server();
 
     ESP_ERROR_CHECK(esp_wifi_start());
 
-    wifi_msg_queue = xQueueCreate(10, sizeof(wifi_udp_payload_t));
+    zigbee_tx_raw_queue = xQueueCreate(10, sizeof(wifi_raw_frame_t));
+    //zigbee_tx_matter_queue = xQueueCreate(10, sizeof(wifi_matter_frame_t));
 
     ESP_LOGI(TAG_WIFI, "Initialized successfully");
 }
@@ -91,12 +83,13 @@ void wifi_handler(void* arg, esp_event_base_t event_base, int32_t event_id, void
 
         wifi_event_sta_connected_t sta_connected = *((wifi_event_sta_connected_t*) event_data);
         ESP_LOGI(TAG_WIFI, "Connected successfully to \"%s\"", sta_connected.ssid);
+
         break;
     }
     case WIFI_EVENT_STA_DISCONNECTED: {
-        program_state_post(ERROR);
         wifi_event_sta_disconnected_t sta_disconnected = *((wifi_event_sta_disconnected_t*) event_data);
         ESP_LOGI(TAG_WIFI, "Connection with \"%s\" lost (reason: %d), retrying...", sta_disconnected.ssid, sta_disconnected.reason);
+        program_state_post(ERROR);
 
         if (wifi_tx_handle != NULL && wifi_rx_handle != NULL) {
             vTaskSuspend(wifi_tx_handle);
@@ -107,7 +100,7 @@ void wifi_handler(void* arg, esp_event_base_t event_base, int32_t event_id, void
         break;
     }
     default:
-        ESP_LOGW(TAG_WIFI, "Unknown event: %d", event_id);
+        ESP_LOGW(TAG_WIFI, "Unhandled event received: %d", event_id);
         break;
     }
 }
@@ -134,9 +127,8 @@ void ip_handler(void* arg, esp_event_base_t event_base, int32_t event_id, void* 
 
         break;
     }
-    
     case IP_EVENT_TX_RX: {
-        ESP_LOGI(TAG_WIFI, "IP packet received/transmitted");
+        // L2 traffic, turned off in menuconfig
         break;
     }
     default:
@@ -160,54 +152,79 @@ void udp_set_server(void /*esp_ip_addr_t* ip*/) {
     ipaddr_aton(WIFI_SERVER_ADDR, &server_ip);
 }
 
+/* callback wywoływany w wątku lwIP przy odbiorze pakietu UDP */
+void udp_rx_callback(void* arg, struct udp_pcb* pcb, struct pbuf* packet, const ip_addr_t* addr, u16_t port) {
+    if (packet == NULL) return;
+
+    switch(pcb->local_port) {
+        case WIFI_MATTER_PORT: {
+
+            break;
+        }
+        case WIFI_RAW_PORT: {
+            uint16_t total_length = packet->tot_len;
+
+            // ograniczenie pakietów dłuższych niż ustalone wifi_raw_msg_t
+            if (total_length > sizeof(zigbee_msg_t)) total_length = sizeof(zigbee_msg_t);
+
+            wifi_raw_frame_t frame = {0};
+
+            // kopia payloadu UDP do struktury wifi_raw_msg_t
+            pbuf_copy_partial(packet, &frame.msg, total_length, 0);
+
+            // wpisanie adresu urządzenia końcowego
+            const ip_addr_t* dest_ip = ip_current_dest_addr();
+            memcpy(&frame.ip6, ip_2_ip6(dest_ip), sizeof(esp_ip6_addr_t));
+
+            // ograniczenie payloadu ZIGBEE dłuższego niż ustalone WIFI_MAX_PAYLOAD
+            if (frame.msg.length > ZIGBEE_MAX_PAYLOAD) frame.msg.length = ZIGBEE_MAX_PAYLOAD;
+
+            if (xQueueSend(zigbee_tx_raw_queue, &frame, 0) == errQUEUE_FULL) {
+                // reakcja na zigbee_msg
+            } else 
+                program_state_post(PROCESSING);
+
+            break;
+        }
+        default: {
+            ESP_LOGW(TAG_WIFI, "Unhandled UDP packet from "IPV6STR" on port %d", IPV62STR(addr->u_addr.ip6), pcb->local_port);
+        }
+    }
+
+    pbuf_free(packet);
+}
+
 void wifi_tx_task(void *pvParameters) {
-    err_t err;
-    zigbee_msg_t msg = {0};
-
-    struct netif* lwip_netif;
-
-    do {
-        lwip_netif = (struct netif*) esp_netif_get_netif_impl(wifi_netif);
-    } while (lwip_netif == NULL);
+    struct netif* lwip_netif = (struct netif*) esp_netif_get_netif_impl(wifi_netif);
+    err_t err = ERR_OK;
+    zigbee_frame_t frame = {0};
 
     while (1) {
-        if (xQueueReceive(zigbee_msg_queue, &msg, portMAX_DELAY) == pdTRUE) {
+        err = ERR_OK;
+        memset(&frame, 0, sizeof(zigbee_frame_t));
+
+        if (xQueueReceive(wifi_tx_queue, &frame, portMAX_DELAY) == pdTRUE) {
+            esp_ip6_addr_t ip6 = {0};
+            gateway_ipv6_from_ieee(&ip6, &frame.ieee_addr);
+
+            ip_addr_t src_ip = IPADDR6_INIT(ip6.addr[0], ip6.addr[1], ip6.addr[2], ip6.addr[3]);
+
+            uint16_t total_length = offsetof(zigbee_msg_t, payload) + frame.msg.length;
+            struct pbuf* packet = pbuf_alloc(PBUF_TRANSPORT, total_length, PBUF_RAM);
+            memcpy(packet->payload, &frame.msg, total_length);
             
-            esp_ip6_addr_t temp_ip6;
-            gateway_ipv6_from_ieee(&temp_ip6, &msg.ieee_addr);
-
-            ip_addr_t src_ip6 = IPADDR6_INIT(temp_ip6.addr[0], temp_ip6.addr[1], temp_ip6.addr[2], temp_ip6.addr[3]);
-
-            uint16_t udp_payload_size = offsetof(wifi_udp_payload_t, payload) + msg.length;
-            struct pbuf *packet = pbuf_alloc(PBUF_TRANSPORT, udp_payload_size, PBUF_RAM);
-
-            if (packet != NULL) {
-                wifi_udp_payload_t* udp_payload = (wifi_udp_payload_t*) packet->payload;
-                udp_payload->profile_id = msg.profile_id;
-                udp_payload->cluster_id = msg.cluster_id;
-
-                if (msg.manuf_spec == 1) 
-                    udp_payload->manuf_code = msg.manuf_code;
-                else 
-                    udp_payload->manuf_code = 0;
-                
-                udp_payload->src_ep     = msg.src_ep;
-                udp_payload->dst_ep     = msg.dst_ep;
-                udp_payload->tsn        = msg.tsn;
-                udp_payload->cmd_id     = msg.cmd_id;
-                udp_payload->length     = msg.length;
-
-                if (msg.length > 0) memcpy(udp_payload->payload, msg.payload, msg.length);
-                
-                LOCK_TCPIP_CORE();
-                err = udp_sendto_if_src(udp_pcb, packet, &server_ip, WIFI_UDP_PORT, lwip_netif, &src_ip6);
-                UNLOCK_TCPIP_CORE();
-
-                pbuf_free(packet);
-
+            LOCK_TCPIP_CORE();
+            err = udp_sendto_if_src(udp_raw_socket, packet, &server_ip, WIFI_RAW_PORT, lwip_netif, &src_ip);
+            UNLOCK_TCPIP_CORE();
+            
+            pbuf_free(packet);
+            
+            if (err == ERR_OK) {
+                ESP_LOGD(TAG_WIFI, "TX from " IPV6STR, IPV62STR(ip6));
                 program_state_post(DONE);
-                ESP_LOGI(TAG_WIFI, "UDP TX from:  " IPV6STR , IPV62STR(temp_ip6));
-                ESP_LOGI(TAG_WIFI, "UDP contents: cluster 0x%04X --> command 0x%02X", msg.cluster_id, msg.cmd_id);
+            } else {
+                ESP_LOGW(TAG_WIFI, "Error at TX from " IPV6STR ", (code: %d)", IPV62STR(ip6), err);
+                program_state_post(ERROR);
             }
         }
     }
@@ -216,30 +233,131 @@ void wifi_tx_task(void *pvParameters) {
 }
 
 void wifi_rx_task(void *pvParameters) {
-    // wifi_rx_item_t item;
+    ezb_err_t err = EZB_ERR_FAIL;
+    wifi_raw_frame_t frame = {0};
 
-    // while (1) {
-    //     if (xQueueReceive(wifi_msg_queue, &item, portMAX_DELAY) == pdTRUE) {
-    //         // 1. Wyciągnij adres IEEE z docelowego adresu IPv6 pakietu
-    //         uint64_t target_ieee = 0;
-    //         gateway_ieee_from_ipv6(&target_ieee, &item.dst_ipv6);
+    while (1) {
+        err = EZB_ERR_FAIL;
+        memset(&frame, 0, sizeof(wifi_raw_frame_t));
 
-    //         // 2. Wyszukaj urządzenie w tablicy mieszającej w O(1)
-    //         const zigbee_device_t *dev = gateway_find_device_by_ieee(target_ieee);
-    //         if (dev == NULL || !dev->is_active) {
-    //             ESP_LOGW(TAG_WIFI, "RX UDP for unknown/inactive IEEE: " IEEESTR, IEEE2STR(target_ieee));
-    //             continue;
-    //         }
+        if (xQueueReceive(zigbee_tx_raw_queue, &frame, portMAX_DELAY) == pdTRUE) {
+            uint64_t ieee_addr = 0;
+            gateway_ieee_from_ipv6(&ieee_addr, &frame.ip6);
 
-    //         ESP_LOGI(TAG_WIFI, "RX UDP to " IPV6STR " -> Zigbee Short: 0x%04X | cluster: 0x%04X | cmd: 0x%02X",
-    //                  IPV62STR(item.dst_ipv6), dev->short_addr, item.pkt.cluster_id, item.pkt.cmd_id);
+            const zigbee_device_t* dst_device = gateway_find_device_by_ieee(ieee_addr);
+            if (dst_device == NULL || !dst_device->is_active) {
+                ESP_LOGE(TAG_WIFI, "Error at TX to "IPV6STR", device not active", IPV62STR(frame.ip6));
+                program_state_post(ERROR);
 
-    //         // 3. Wyślij komendę do sieci Zigbee (z blokadą stosu)
-    //         esp_zigbee_lock_acquire(portMAX_DELAY);
-    //         // Tutaj wywołanie funkcji wysyłającej ramkę ZCL na dev->short_addr
-    //         esp_zigbee_lock_release();
-    //     }
-    // }
+                continue;
+            }
+
+            ezb_address_t dst_addr = {
+                .addr_mode = EZB_ADDR_MODE_SHORT,
+                .u.short_addr = dst_device->short_addr
+            };
+
+            ezb_zcl_cmd_ctrl_t cmd_ctrl = {   
+                .dst_addr = dst_addr,
+                .dst_ep = frame.msg.dst_ep,
+                .src_ep = frame.msg.src_ep,
+                .cluster_id = frame.msg.cluster_id,
+                .fc ={
+                    .manuf_specific = frame.msg.manuf_spec,
+                    .direction = frame.msg.direction,
+                    .dis_default_rsp = frame.msg.def_resp
+                }
+            };
+
+            if (frame.msg.manuf_spec == 1)
+                cmd_ctrl.manuf_code = frame.msg.manuf_code;
+            else
+                cmd_ctrl.manuf_code = EZB_ZCL_STD_MANUF_CODE;
+
+            switch (frame.msg.frame_type) {
+            case EZB_ZCL_FRAME_TYPE_CLUSTER_SPECIFIC: {
+                ezb_zcl_custom_cmd_t custom_cmd = {
+                    .cmd_ctrl = cmd_ctrl,
+                    .cmd_id = frame.msg.cmd_id,
+                    .data_length = frame.msg.length,
+                    .data = (frame.msg.length > 0) ? frame.msg.payload : NULL
+                };
+                
+                ZIGBEE_LOCK_WITH_ERR(err, ezb_zcl_custom_cmd_req(&custom_cmd));
+                break;
+            }
+            case EZB_ZCL_FRAME_TYPE_COMMON: {
+                switch (frame.msg.cmd_id) {
+                // case EZB_ZCL_CMD_READ_ATTRIBUTES: {
+                //     break;
+                // }
+                // case EZB_ZCL_CMD_WRITE_ATTRIBUTES:
+                // case EZB_ZCL_CMD_WRITE_ATTRIBUTES_UNDIVIDED:
+                // case EZB_ZCL_CMD_WRITE_ATTRIBUTES_NO_RESPONSE: {
+                //     break;
+                // }
+                case EZB_ZCL_CMD_CONFIGURE_REPORTING: { // działa jedynie dla stałych 24B struktur w frame.msg.payload
+                    uint16_t record_number = frame.msg.length / sizeof(ezb_zcl_config_report_record_t);
+                    if (record_number == 0) {
+                        err = EZB_ERR_EMPTY_DATA;
+                        break;
+                    }
+
+                    ezb_zcl_config_report_record_t records[ZIGBEE_MAX_PAYLOAD / sizeof(ezb_zcl_config_report_record_t)];
+                    memcpy(records, frame.msg.payload, record_number * sizeof(ezb_zcl_config_report_record_t));
+
+                    ezb_zcl_config_report_cmd_t config_report = {
+                        .cmd_ctrl = cmd_ctrl,
+                        .payload = {
+                            .record_number = record_number,
+                            .record_field = records
+                        }
+                    };
+
+                    ZIGBEE_LOCK_WITH_ERR(err, ezb_zcl_config_report_cmd_req(&config_report));
+                    break;
+                }
+                // case EZB_ZCL_CMD_READ_REPORTING_CONFIGURATION: {
+                //     break;
+                // }
+                // case EZB_ZCL_CMD_REPORT_ATTRIBUTES: {
+                //     // zgłoszenie bez odpytania, np. serwer czas
+                //     break;
+                // }
+                // case EZB_ZCL_CMD_DEFAULT_RESPONSE: {
+                //     break;
+                // }
+                // case EZB_ZCL_CMD_DISCOVER_ATTRIBUTES:
+                // case EZB_ZCL_CMD_DISCOVER_ATTRIBUTES_EXTENDED: {
+                //     break;
+                // }
+                // case EZB_ZCL_CMD_DISCOVER_COMMANDS_RECEIVED: {
+                //     break;
+                // }
+                // case EZB_ZCL_CMD_DISCOVER_COMMANDS_GENERATED: {
+                //     break;
+                // }
+                default: 
+                    err = EZB_ERR_FAIL;
+                }
+
+                break;
+            }
+            default: 
+                err = EZB_ERR_FAIL;
+            }
+
+            if (err == EZB_ERR_NONE) {
+                ESP_LOGD(TAG_ZIGBEE, "TX to "IEEESTR, IEEE2STR(ieee_addr));
+                program_state_post(DONE);
+            } else {
+                ESP_LOGW(TAG_ZIGBEE, "Error at TX to "IEEESTR", (code: %04x)", IEEE2STR(ieee_addr), err);
+                program_state_post(ERROR);
+            }
+        }
+    }
+
+    vTaskDelete(NULL);
 }
 
 void wifi_print_network_info(void) {

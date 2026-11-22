@@ -2,6 +2,7 @@
 #define CONFIG_H
 
 #include <stdio.h>
+#include <stdatomic.h>
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
 #include "freertos/semphr.h"
@@ -18,10 +19,15 @@
 #define MATTER_BIT  BIT3
 #define OTHER_BIT   BIT4
 
-static const char* TAG_SYSTEM   = "---> SYSTEM";
-static const char* TAG_LED      = "---> LED";
-static const char* TAG_WIFI     = "---> WIFI";
-static const char* TAG_ZIGBEE   = "---> ZIGBEE";
+#define TAG_SYSTEM  "---> SYSTEM"
+#define TAG_LED     "---> LED"
+#define TAG_WIFI    "---> WIFI"
+#define TAG_ZIGBEE  "---> ZIGBEE"
+
+// static const char* TAG_SYSTEM   = "---> SYSTEM";
+// static const char* TAG_LED      = "---> LED";
+// static const char* TAG_WIFI     = "---> WIFI";
+// static const char* TAG_ZIGBEE   = "---> ZIGBEE";
 
 typedef enum program_state_e {
     IDLE, 
@@ -32,10 +38,10 @@ typedef enum program_state_e {
 
 extern EventGroupHandle_t event_group;
 
-extern TaskHandle_t    led_blink_handle;
-extern TaskHandle_t    zigbee_stack_handle;
-extern TaskHandle_t    wifi_tx_handle;
-extern TaskHandle_t    wifi_rx_handle;
+extern TaskHandle_t led_blink_handle;
+extern TaskHandle_t zigbee_stack_handle;
+extern TaskHandle_t wifi_tx_handle;
+extern TaskHandle_t wifi_rx_handle;
 
 extern QueueHandle_t program_state_queue;
 extern TimerHandle_t program_state_timer;

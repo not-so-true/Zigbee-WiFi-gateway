@@ -16,20 +16,15 @@
 #define WIFI_PASS   "SwietaRodzinka36"
 
 #define WIFI_SERVER_ADDR    "fe80::8afd:c139:1a6a:41af"
-#define WIFI_UDP_PORT       3636
-#define WIFI_MAX_PAYLOAD    96 // równy ZIGBEE_MAX_PAYLOAD
+#define WIFI_RAW_PORT       3636
+#define WIFI_MATTER_PORT    6363
+
+struct zigbee_msg_t;
 
 typedef struct __attribute__((packed)) {
-    uint16_t profile_id;
-    uint16_t cluster_id;
-    uint16_t manuf_code;      // Kod producenta (jeśli manuf_specific == 1)
-    uint8_t  src_ep;          // Endpoint źródłowy
-    uint8_t  dst_ep;          // Endpoint docelowy
-    uint8_t  tsn;             // Transaction Sequence Number
-    uint8_t  cmd_id;          // ID komendy ZCL
-    uint16_t length;          // Długość payloadu ZCL
-    uint8_t  payload[WIFI_MAX_PAYLOAD]; 
-} wifi_udp_payload_t;
+    esp_ip6_addr_t ip6;
+    zigbee_msg_t msg;
+} wifi_raw_frame_t;
 
 extern esp_netif_t* wifi_netif;
 
@@ -40,6 +35,8 @@ void wifi_handler(void* arg, esp_event_base_t event_base, int32_t event_id, void
 void ip_handler(void* arg, esp_event_base_t event_base, int32_t event_id, void* event_data);
 
 void udp_set_server(void /*esp_ip_addr_t* ip*/);
+
+void udp_rx_callback(void* arg, struct udp_pcb* pcb, struct pbuf* packet, const ip_addr_t* addr, u16_t port);
 
 void wifi_tx_task(void *pvParameters);
 
