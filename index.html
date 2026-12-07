@@ -1,0 +1,572 @@
+<!DOCTYPE html>
+<html lang="pl">
+<head>
+<meta charset="UTF-8">
+<title>Zigbee-IPv6 APSDE Gateway</title>
+<style>
+  :root {
+    --bg: #0f1117; --card: #181b24; --border: #2a2f3e; --text: #e4e7ef;
+    --muted: #8b93a7; --accent: #3b82f6; --rx: #22c55e; --tx: #f59e0b; --err: #ef4444;
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; font-family: 'Segoe UI', system-ui, sans-serif; background: var(--bg); color: var(--text); height: 100vh; display: flex; flex-direction: column; }
+  header { padding: 10px 16px; background: var(--card); border-bottom: 1px solid var(--border); display: flex; gap: 10px; align-items: center; flex-wrap: wrap; }
+  header h1 { font-size: 15px; margin: 0 12px 0 0; color: var(--accent); white-space: nowrap; }
+  input, select, button { background: #10131a; color: var(--text); border: 1px solid var(--border); border-radius: 6px; padding: 6px 9px; font-size: 13px; }
+  input:focus, select:focus { outline: none; border-color: var(--accent); }
+  button { cursor: pointer; background: #1e2433; font-weight: 500; transition: .15s; }
+  button:hover { background: #2a3247; border-color: var(--accent); }
+  button.primary { background: var(--accent); border-color: var(--accent); color: #fff; }
+  button.primary:hover { filter: brightness(1.1); }
+  .status-dot { width: 9px; height: 9px; border-radius: 50%; background: var(--err); display: inline-block; }
+  .status-dot.ok { background: var(--rx); }
+
+  main { flex: 1; display: grid; grid-template-columns: 520px 1fr; gap: 12px; padding: 12px; overflow: hidden; }
+  @media (max-width: 1050px) { main { grid-template-columns: 1fr; overflow: auto; } }
+
+  .panel { background: var(--card); border: 1px solid var(--border); border-radius: 8px; display: flex; flex-direction: column; overflow: hidden; }
+  .tabs { display: flex; border-bottom: 1px solid var(--border); background: #131620; }
+  .tab { flex: 1; padding: 9px 6px; text-align: center; font-size: 12px; cursor: pointer; border-bottom: 2px solid transparent; color: var(--muted); }
+  .tab.active { color: var(--text); border-bottom-color: var(--accent); background: var(--card); font-weight: 600; }
+  .tab-content { padding: 14px; overflow-y: auto; flex: 1; display: none; }
+  .tab-content.active { display: block; }
+
+  .section { border: 1px solid var(--border); border-radius: 6px; padding: 10px; margin-bottom: 12px; background: #131620; }
+  .section h3 { margin: 0 0 8px 0; font-size: 12px; text-transform: uppercase; letter-spacing: .5px; color: var(--muted); }
+  .grid2 { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+  .grid3 { display: grid; grid-template-columns: 1fr 1fr 1fr; gap: 8px; }
+  .field { display: flex; flex-direction: column; gap: 3px; }
+  .field label { font-size: 11px; color: var(--muted); }
+  .btn-row { display: flex; gap: 6px; flex-wrap: wrap; margin-top: 6px; }
+  .hex-preview { font-family: Consolas, monospace; font-size: 12px; background: #0a0c10; padding: 8px; border-radius: 6px; border: 1px solid var(--border); word-break: break-all; margin-top: 8px; }
+  .hex-aps { color: #60a5fa; } .hex-zcl { color: #c084fc; } .hex-pay { color: #34d399; }
+
+  .log-header { padding: 8px 12px; border-bottom: 1px solid var(--border); display: flex; gap: 8px; align-items: center; background: #131620; }
+  .log-list { flex: 1; overflow-y: auto; padding: 8px; font-family: Consolas, monospace; font-size: 12px; display: flex; flex-direction: column; gap: 6px; }
+  .msg { border: 1px solid var(--border); border-left: 3px solid var(--rx); border-radius: 5px; padding: 7px 9px; background: #12151e; }
+  .msg.TX { border-left-color: var(--tx); }
+  .msg-top { display: flex; justify-content: space-between; gap: 8px; margin-bottom: 4px; color: var(--muted); font-size: 11px; }
+  .badge { padding: 1px 5px; border-radius: 4px; font-weight: 700; font-size: 10px; }
+  .badge.RX { background: rgba(34,197,94,.18); color: var(--rx); }
+  .badge.TX { background: rgba(245,158,11,.18); color: var(--tx); }
+  .msg-summary { color: #fff; font-weight: 600; margin: 2px 0; }
+  .msg-raw { color: var(--muted); font-size: 11px; word-break: break-all; }
+  .toast { position: fixed; bottom: 14px; right: 14px; background: #1f2937; border: 1px solid var(--accent); padding: 8px 14px; border-radius: 6px; font-size: 12px; display: none; }
+</style>
+</head>
+<body>
+
+<header>
+  <h1>Zigbee APSDE</h1>
+  <span id="sseDot" class="status-dot" title="SSE status"></span>
+  <select id="savedDevices" style="min-width:150px" onchange="selectDevice(this.value)">
+    <option value="">-- Zapisane urządzenia --</option>
+  </select>
+  <input id="targetAddr" placeholder="fe80::... lub IEEE (a4:c1:...)" style="width:270px">
+  <input id="scopeId" placeholder="Scope (np. 12)" style="width:95px">
+  <input id="udpPort" type="number" value="3636" style="width:75px">
+  <input id="dstEpGlobal" type="number" value="1" min="1" max="240" title="Domyślny Dst EP" style="width:60px">
+  <button onclick="saveDevice()">+ Zapisz</button>
+  <button onclick="deleteDevice()" title="Usuń wybrane">Usuń</button>
+</header>
+
+<main>
+  <!-- LEWY PANEL: KREATOR + SCENARIUSZE -->
+  <div class="panel">
+    <div class="tabs">
+      <div class="tab active" onclick="openTab('apsde', this)">APSDE</div>
+      <div class="tab" onclick="openTab('bulb', this)">Żarówka</div>
+      <div class="tab" onclick="openTab('thermo', this)">Termometr</div>
+      <div class="tab" onclick="openTab('relay', this)">Przekaźnik</div>
+      <div class="tab" onclick="openTab('ikea', this)">Przycisk</div>
+    </div>
+
+    <!-- 1. SUROWA RAMKA APSDE -->
+    <div id="tab-apsde" class="tab-content active">
+      <div class="section">
+        <h3>Nagłówek APS (8 B)</h3>
+        <div class="grid2">
+          <div class="field"><label>Dst EP</label><input id="a_dst_ep" type="number" value="1" oninput="updateHex()"></div>
+          <div class="field"><label>Src EP</label><input id="a_src_ep" type="number" value="1" oninput="updateHex()"></div>
+          <div class="field"><label>APS Counter (puste=auto)</label><input id="a_cnt" placeholder="auto" oninput="updateHex()"></div>
+          <div class="field"><label>Cluster ID (hex)</label><input id="a_cluster" value="0x0006" oninput="updateHex()"></div>
+          <div class="field"><label>Profile ID (hex)</label><input id="a_profile" value="0x0104" oninput="updateHex()"></div>
+          <div class="field"><label>Delivery Mode</label>
+            <select id="a_deliv" onchange="updateHex()"><option value="0">0b00 Unicast</option><option value="2">0b10 Broadcast</option></select>
+          </div>
+          <div class="field"><label>APS Security</label>
+            <select id="a_sec" onchange="updateHex()"><option value="0">0 (Off)</option><option value="1">1 (On)</option></select>
+          </div>
+        </div>
+      </div>
+
+      <div class="section">
+        <h3>Nagłówek ZCL (3 B / 5 B)</h3>
+        <div class="grid2">
+          <div class="field"><label>Frame Type</label>
+            <select id="z_ft" onchange="updateHex()"><option value="1">1 Cluster-Spec</option><option value="0">0 Global</option></select>
+          </div>
+          <div class="field"><label>Direction</label>
+            <select id="z_dir" onchange="updateHex()"><option value="0">0 Cli → Srv</option><option value="1">1 Srv → Cli</option></select>
+          </div>
+          <div class="field"><label>Dis. Default Rsp</label>
+            <select id="z_ddr" onchange="updateHex()"><option value="0">0 Enable</option><option value="1">1 Disable</option></select>
+          </div>
+          <div class="field"><label>Manuf. Specific</label>
+            <select id="z_ms" onchange="updateHex()"><option value="0">0 Nie (3 B)</option><option value="1">1 Tak (5 B)</option></select>
+          </div>
+          <div class="field"><label>Manuf. Code (hex)</label><input id="z_mc" value="0x0000" oninput="updateHex()"></div>
+          <div class="field"><label>TSN (puste=auto)</label><input id="z_tsn" placeholder="auto" oninput="updateHex()"></div>
+          <div class="field"><label>Cmd ID (hex)</label><input id="z_cmd" value="0x02" oninput="updateHex()"></div>
+        </div>
+        <div class="field" style="margin-top:8px">
+          <label>Payload HEX (np. "fe 0a 00")</label>
+          <input id="z_payload" placeholder="opcjonalny payload w hex" oninput="updateHex()">
+        </div>
+        <div class="hex-preview" id="hexPreview"></div>
+        <div class="btn-row">
+          <button class="primary" onclick="sendFromBuilder()">Wyślij ramkę APSDE</button>
+        </div>
+      </div>
+    </div>
+
+    <!-- 2. ŻARÓWKA (RGB / CCT / LEVEL) -->
+    <div id="tab-bulb" class="tab-content">
+      <div class="section">
+        <h3>Zasilanie &amp; Identyfikacja</h3>
+        <div class="btn-row">
+          <button class="primary" onclick="sendZcl(0x0006, 1, 0x01)">ON</button>
+          <button onclick="sendZcl(0x0006, 1, 0x00)">OFF</button>
+          <button onclick="sendZcl(0x0006, 1, 0x02)">TOGGLE</button>
+          <button onclick="sendReadAttr(0x0006, [0x0000])">Odczyt stanu</button>
+          <button onclick="sendZcl(0x0003, 1, 0x00, u16(5))">Identify 5s</button>
+        </div>
+      </div>
+      <div class="section">
+        <h3>Jasność (0x0008 / Cmd 0x04)</h3>
+        <div class="grid2">
+          <div class="field"><label>Poziom: <b id="lvlVal">127</b> / 254</label>
+            <input id="bulbLvl" type="range" min="0" max="254" value="127" oninput="lvlVal.textContent=this.value">
+          </div>
+          <div class="field"><label>Czas przejścia [0.1 s]</label><input id="bulbTrans" type="number" value="10" min="0"></div>
+        </div>
+        <div class="btn-row">
+          <button class="primary" onclick="sendZcl(0x0008, 1, 0x04, u8(+bulbLvl.value) + u16(+bulbTrans.value))">Ustaw jasność</button>
+          <button onclick="sendReadAttr(0x0008, [0x0000])">Odczyt jasności</button>
+        </div>
+      </div>
+      <div class="section">
+        <h3>Temperatura bieli CCT (0x0300 / Cmd 0x0A)</h3>
+        <div class="field"><label>Barwa: <b id="cctVal">3000</b> K</label>
+          <input id="bulbCct" type="range" min="2000" max="6500" step="100" value="3000" oninput="cctVal.textContent=this.value">
+        </div>
+        <div class="btn-row">
+          <button class="primary" onclick="sendCct(+bulbCct.value)">Ustaw CCT</button>
+          <button onclick="sendCct(2700)">2700K</button>
+          <button onclick="sendCct(4000)">4000K</button>
+          <button onclick="sendCct(6500)">6500K</button>
+        </div>
+      </div>
+      <div class="section">
+        <h3>Kolor RGB (0x0300 / Cmd 0x06 Hue+Sat)</h3>
+        <div class="btn-row" style="align-items:center">
+          <input id="bulbColor" type="color" value="#ff3300" style="width:55px;height:32px;padding:2px">
+          <button class="primary" onclick="sendRgbHex(bulbColor.value)">Ustaw kolor</button>
+          <button onclick="sendRgbHex('#ff0000')">Red</button>
+          <button onclick="sendRgbHex('#00ff00')">Green</button>
+          <button onclick="sendRgbHex('#0000ff')">Blue</button>
+        </div>
+      </div>
+    </div>
+
+    <!-- 3. TERMOMETR (RAPORTOWANIE) -->
+    <div id="tab-thermo" class="tab-content">
+      <div class="section">
+        <h3>Odczyt bieżący (Read Attributes)</h3>
+        <div class="btn-row">
+          <button class="primary" onclick="sendReadAttr(0x0402, [0x0000])">Temperatura (0x0402)</button>
+          <button onclick="sendReadAttr(0x0405, [0x0000])">Wilgotność (0x0405)</button>
+          <button onclick="sendReadAttr(0x0001, [0x0021, 0x0020])">Bateria (0x0001)</button>
+        </div>
+      </div>
+      <div class="section">
+        <h3>Konfiguracja raportowania (ZCL Global 0x06 OTA)</h3>
+        <div class="grid2">
+          <div class="field"><label>Parametr</label>
+            <select id="thParam" onchange="updateThermoPreset()">
+              <option value="temp">Temperatura (0x0402 / 0x0000, int16)</option>
+              <option value="hum">Wilgotność (0x0405 / 0x0000, uint16)</option>
+              <option value="bat">Bateria % (0x0001 / 0x0021, uint8)</option>
+            </select>
+          </div>
+          <div class="field"><label>Delta (<span id="thUnit">°C</span>)</label><input id="thDelta" type="number" step="0.1" value="0.5"></div>
+          <div class="field"><label>Min interval [s]</label><input id="thMin" type="number" value="10"></div>
+          <div class="field"><label>Max interval [s]</label><input id="thMax" type="number" value="300"></div>
+        </div>
+        <div class="btn-row">
+          <button class="primary" onclick="sendThermoReport()">Wyślij Configure Reporting</button>
+          <button onclick="sendThermoReadCfg()">Odczytaj konfigurację (0x08)</button>
+        </div>
+      </div>
+    </div>
+
+    <!-- 4. RELAY + POWER METER -->
+    <div id="tab-relay" class="tab-content">
+      <div class="section">
+        <h3>Przekaźnik (0x0006)</h3>
+        <div class="btn-row">
+          <button class="primary" onclick="sendZcl(0x0006, 1, 0x01)">ON</button>
+          <button onclick="sendZcl(0x0006, 1, 0x00)">OFF</button>
+          <button onclick="sendZcl(0x0006, 1, 0x02)">TOGGLE</button>
+          <button onclick="sendReadAttr(0x0006, [0x0000])">Stan</button>
+          <button onclick="sendConfigReport(0x0006, 0x0000, 0x10, 0, 300, null)">Raport On/Off</button>
+        </div>
+      </div>
+      <div class="section">
+        <h3>Power Meter – Odczyt (0x0B04 / 0x0702)</h3>
+        <div class="btn-row">
+          <button class="primary" onclick="sendReadAttr(0x0B04, [0x0505, 0x0508, 0x050B])">V / I / W (0x0B04)</button>
+          <button onclick="sendReadAttr(0x0B04, [0x050B])">Moc czynna (0x050B)</button>
+          <button onclick="sendReadAttr(0x0702, [0x0000])">Energia kWh (0x0702)</button>
+          <button onclick="sendReadAttr(0x0702, [0x0400])">Moc chwilowa (0x0400)</button>
+        </div>
+      </div>
+      <div class="section">
+        <h3>Raportowanie mocy (0x0B04 / 0x050B int16)</h3>
+        <div class="grid2">
+          <div class="field"><label>Min [s]</label><input id="pmMin" type="number" value="5"></div>
+          <div class="field"><label>Max [s]</label><input id="pmMax" type="number" value="60"></div>
+          <div class="field"><label>Delta [W]</label><input id="pmDelta" type="number" value="5"></div>
+        </div>
+        <div class="btn-row">
+          <button class="primary" onclick="sendConfigReport(0x0B04, 0x050B, 0x29, +pmMin.value, +pmMax.value, +pmDelta.value)">Ustaw raport Mocy</button>
+          <button onclick="sendConfigReport(0x0B04, 0x0505, 0x21, +pmMin.value, +pmMax.value, 2)">Ustaw raport Napięcia</button>
+        </div>
+      </div>
+    </div>
+
+    <!-- 5. PRZYCISK IKEA -->
+    <div id="tab-ikea" class="tab-content">
+      <div class="section">
+        <h3>Diagnostyka przycisku (IKEA RODRET / STYRBAR)</h3>
+        <p style="font-size:12px;color:var(--muted);margin:0 0 8px 0">
+          Urządzenie bateryjne śpi (Sleepy End Device) — kliknij przycisk tuż przed wysłaniem komendy, żeby odebrał ją w oknie poll.
+        </p>
+        <div class="btn-row">
+          <button class="primary" onclick="sendReadAttr(0x0000, [0x0004, 0x0005])">Model / Producent</button>
+          <button onclick="sendReadAttr(0x0001, [0x0021, 0x0020])">Bateria % / V</button>
+          <button onclick="sendReadAttr(0x0020, [0x0000])">Poll Check-in</button>
+          <button onclick="sendZcl(0x0003, 1, 0x00, u16(5))">Identify 5s</button>
+        </div>
+      </div>
+      <div class="section">
+        <h3>Raportowanie baterii (0x0001 / 0x0021)</h3>
+        <div class="grid2">
+          <div class="field"><label>Min [s]</label><input id="ikMin" type="number" value="3600"></div>
+          <div class="field"><label>Max [s]</label><input id="ikMax" type="number" value="43200"></div>
+          <div class="field"><label>Delta [%]</label><input id="ikDelta" type="number" value="2"></div>
+        </div>
+        <div class="btn-row">
+          <button class="primary" onclick="sendConfigReport(0x0001, 0x0021, 0x20, +ikMin.value, +ikMax.value, +ikDelta.value * 2)">Ustaw raport baterii</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- PRAWY PANEL: ODEBRANE I WYSŁANE KOMUNIKATY -->
+  <div class="panel">
+    <div class="log-header">
+      <strong style="font-size:13px">Monitor RX / TX</strong>
+      <input id="filterInput" placeholder="Filtruj (IPv6 / IEEE / Cluster / tekst)" style="flex:1" oninput="applyFilter()">
+      <button id="pauseBtn" onclick="togglePause()">Pauza</button>
+      <button onclick="logList.innerHTML=''">Wyczyść</button>
+    </div>
+    <div id="logList" class="log-list"></div>
+  </div>
+</main>
+
+<div id="toast" class="toast"></div>
+
+<script>
+const $ = id => document.getElementById(id);
+let paused = false;
+
+// --- HELPERY BINARNE (Little-Endian HEX) ---
+const u8  = v => ((v & 0xFF)).toString(16).padStart(2, "0");
+const u16 = v => u8(v) + u8(v >> 8);
+const i16 = v => u16(v < 0 ? 0x10000 + v : v);
+const hexNum = s => parseInt(String(s).trim(), 16) || 0;
+
+function toast(msg, isErr = false) {
+  const el = $("toast");
+  el.textContent = msg;
+  el.style.borderColor = isErr ? "var(--err)" : "var(--accent)";
+  el.style.display = "block";
+  clearTimeout(el._t);
+  el._t = setTimeout(() => el.style.display = "none", 3000);
+}
+
+// --- ZAKŁADKI ---
+function openTab(name, el) {
+  document.querySelectorAll(".tab").forEach(t => t.classList.remove("active"));
+  document.querySelectorAll(".tab-content").forEach(c => c.classList.remove("active"));
+  el.classList.add("active");
+  $("tab-" + name).classList.add("active");
+}
+
+// --- ZAPISANE URZĄDZENIA (localStorage) ---
+function loadDevices() {
+  const list = JSON.parse(localStorage.getItem("zb_devices") || "[]");
+  const sel = $("savedDevices");
+  sel.innerHTML = '<option value="">-- Zapisane urządzenia --</option>';
+  list.forEach((d, i) => {
+    const opt = document.createElement("option");
+    opt.value = i;
+    opt.textContent = `${d.name}`;
+    sel.appendChild(opt);
+  });
+}
+function saveDevice() {
+  const addr = $("targetAddr").value.trim();
+  if (!addr) return toast("Wpisz najpierw adres IPv6 lub IEEE", true);
+  const name = prompt("Nazwa urządzenia (np. Żarówka Nous, Termometr):");
+  if (!name) return;
+  const list = JSON.parse(localStorage.getItem("zb_devices") || "[]");
+  list.push({ name, addr, ep: +$("dstEpGlobal").value || 1 });
+  localStorage.setItem("zb_devices", JSON.stringify(list));
+  loadDevices();
+}
+function selectDevice(idx) {
+  if (idx === "") return;
+  const list = JSON.parse(localStorage.getItem("zb_devices") || "[]");
+  const d = list[+idx];
+  if (d) {
+    $("targetAddr").value = d.addr;
+    $("dstEpGlobal").value = d.ep || 1;
+    $("a_dst_ep").value = d.ep || 1;
+    updateHex();
+  }
+}
+function deleteDevice() {
+  const idx = $("savedDevices").value;
+  if (idx === "") return;
+  const list = JSON.parse(localStorage.getItem("zb_devices") || "[]");
+  list.splice(+idx, 1);
+  localStorage.setItem("zb_devices", JSON.stringify(list));
+  loadDevices();
+}
+
+// --- PODGLĄD HEX W KREATORZE APSDE ---
+function getBuilderPayload() {
+  return {
+    aps: {
+      frame_type: 0,
+      delivery_mode: +$("a_deliv").value,
+      security: +$("a_sec").value,
+      dst_ep: +$("a_dst_ep").value,
+      src_ep: +$("a_src_ep").value,
+      cluster_id: hexNum($("a_cluster").value),
+      profile_id: hexNum($("a_profile").value),
+      aps_counter: $("a_cnt").value.trim(),
+    },
+    zcl: {
+      frame_type: +$("z_ft").value,
+      manuf_spec: +$("z_ms").value,
+      manuf_code: hexNum($("z_mc").value),
+      direction: +$("z_dir").value,
+      dis_def_rsp: +$("z_ddr").value,
+      tsn: $("z_tsn").value.trim(),
+      cmd_id: hexNum($("z_cmd").value),
+      payload_hex: $("z_payload").value.trim(),
+    }
+  };
+}
+
+function updateHex() {
+  const f = getBuilderPayload();
+  const apsFc = (f.aps.delivery_mode << 2) | (f.aps.security << 5);
+  const apsCnt = f.aps.aps_counter === "" ? "xx" : u8(+f.aps.aps_counter);
+  const apsHex = [u8(apsFc), u8(f.aps.dst_ep), u16(f.aps.cluster_id), u16(f.aps.profile_id), u8(f.aps.src_ep), apsCnt].join("");
+
+  const zclFc = f.zcl.frame_type | (f.zcl.manuf_spec << 2) | (f.zcl.direction << 3) | (f.zcl.dis_def_rsp << 4);
+  const tsn = f.zcl.tsn === "" ? "xx" : u8(+f.zcl.tsn);
+  const zclHex = f.zcl.manuf_spec
+    ? [u8(zclFc), u16(f.zcl.manuf_code), tsn, u8(f.zcl.cmd_id)].join("")
+    : [u8(zclFc), tsn, u8(f.zcl.cmd_id)].join("");
+
+  const payHex = f.zcl.payload_hex.replace(/\s+/g, "");
+  const fmt = s => s.replace(/(.{2})/g, "$1 ").trim();
+  $("hexPreview").innerHTML =
+    `<span class="hex-aps">${fmt(apsHex)}</span> | <span class="hex-zcl">${fmt(zclHex)}</span>` +
+    (payHex ? ` | <span class="hex-pay">${fmt(payHex)}</span>` : "");
+}
+
+// --- WYSYŁANIE DO BACKENDU ---
+async function sendFrame(aps, zcl) {
+  const target = $("targetAddr").value.trim();
+  if (!target) return toast("Podaj docelowy adres IPv6 lub IEEE!", true);
+
+  const body = {
+    target,
+    scope: $("scopeId").value.trim(),
+    port: +$("udpPort").value || 3636,
+    aps,
+    zcl,
+  };
+  try {
+    const res = await fetch("/api/send", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(body),
+    });
+    const data = await res.json();
+    if (!data.ok) toast("Błąd: " + data.error, true);
+  } catch (e) {
+    toast("Brak połączenia z server.py", true);
+  }
+}
+
+function sendFromBuilder() {
+  const f = getBuilderPayload();
+  sendFrame(f.aps, f.zcl);
+}
+
+function sendZcl(clusterId, frameType, cmdId, payloadHex = "") {
+  sendFrame(
+    { dst_ep: +$("dstEpGlobal").value || 1, src_ep: 1, cluster_id: clusterId, profile_id: 0x0104 },
+    { frame_type: frameType, manuf_spec: 0, direction: 0, dis_def_rsp: 0, cmd_id: cmdId, payload_hex: payloadHex }
+  );
+}
+
+function sendReadAttr(clusterId, attrIds) {
+  sendZcl(clusterId, 0, 0x00, attrIds.map(u16).join(""));
+}
+
+function sendConfigReport(clusterId, attrId, dataType, minInt, maxInt, changeVal) {
+  let changeHex = "";
+  if (changeVal !== null) {
+    if (dataType === 0x20) changeHex = u8(changeVal);
+    else if (dataType === 0x21) changeHex = u16(changeVal);
+    else if (dataType === 0x29) changeHex = i16(changeVal);
+  }
+  const payload = u8(0x00) + u16(attrId) + u8(dataType) + u16(minInt) + u16(maxInt) + changeHex;
+  sendZcl(clusterId, 0, 0x06, payload);
+}
+
+// --- SCENARIUSZE: ŻARÓWKA ---
+function sendCct(kelvin) {
+  const mireds = Math.max(153, Math.min(500, Math.round(1_000_000 / kelvin)));
+  sendZcl(0x0300, 1, 0x0A, u16(mireds) + u16(+$("bulbTrans").value || 10));
+}
+function sendRgbHex(hex) {
+  const r = parseInt(hex.slice(1, 3), 16) / 255;
+  const g = parseInt(hex.slice(3, 5), 16) / 255;
+  const b = parseInt(hex.slice(5, 7), 16) / 255;
+  const max = Math.max(r, g, b), min = Math.min(r, g, b), d = max - min;
+  let h = 0;
+  if (d) {
+    if (max === r) h = ((g - b) / d + (g < b ? 6 : 0)) / 6;
+    else if (max === g) h = ((b - r) / d + 2) / 6;
+    else h = ((r - g) / d + 4) / 6;
+  }
+  const s = max ? d / max : 0;
+  const hue = Math.min(254, Math.round(h * 254));
+  const sat = Math.min(254, Math.round(s * 254));
+  sendZcl(0x0300, 1, 0x06, u8(hue) + u8(sat) + u16(+$("bulbTrans").value || 10));
+}
+
+// --- SCENARIUSZE: TERMOMETR ---
+const THERMO_MAP = {
+  temp: { cl: 0x0402, attr: 0x0000, type: 0x29, scale: 100, unit: "°C", def: 0.5 },
+  hum:  { cl: 0x0405, attr: 0x0000, type: 0x21, scale: 100, unit: "%",  def: 1.0 },
+  bat:  { cl: 0x0001, attr: 0x0021, type: 0x20, scale: 2,   unit: "%",  def: 2.0 },
+};
+function updateThermoPreset() {
+  const p = THERMO_MAP[$("thParam").value];
+  $("thUnit").textContent = p.unit;
+  $("thDelta").value = p.def;
+}
+function sendThermoReport() {
+  const p = THERMO_MAP[$("thParam").value];
+  const delta = Math.round(parseFloat($("thDelta").value) * p.scale);
+  sendConfigReport(p.cl, p.attr, p.type, +$("thMin").value, +$("thMax").value, delta);
+}
+function sendThermoReadCfg() {
+  const p = THERMO_MAP[$("thParam").value];
+  sendZcl(p.cl, 0, 0x08, u8(0x00) + u16(p.attr));
+}
+
+// --- MONITOR RX/TX (SSE) ---
+function loadToBuilder(ev) {
+  if (!ev.frame) return;
+  const { aps, zcl } = ev.frame;
+  $("targetAddr").value = ev.ip6;
+  $("a_dst_ep").value = ev.dir === "RX" ? aps.src_ep : aps.dst_ep;
+  $("a_src_ep").value = ev.dir === "RX" ? aps.dst_ep : aps.src_ep;
+  $("a_cluster").value = "0x" + aps.cluster_id.toString(16).padStart(4, "0");
+  $("a_profile").value = "0x" + aps.profile_id.toString(16).padStart(4, "0");
+  $("z_ft").value = zcl.frame_type;
+  $("z_ms").value = zcl.manuf_spec;
+  $("z_mc").value = "0x" + zcl.manuf_code.toString(16).padStart(4, "0");
+  $("z_dir").value = 0;
+  $("z_ddr").value = zcl.dis_def_rsp;
+  $("z_cmd").value = "0x" + zcl.cmd_id.toString(16).padStart(2, "0");
+  $("z_payload").value = zcl.payload_hex;
+  updateHex();
+  openTab("apsde", document.querySelector(".tab"));
+}
+
+function appendLog(ev) {
+  if (paused) return;
+  const div = document.createElement("div");
+  div.className = "msg " + ev.dir;
+  const f = ev.frame;
+  const hdr = f
+    ? `EP ${f.aps.src_ep}→${f.aps.dst_ep} | ${f.aps.cluster_name} (0x${f.aps.cluster_id.toString(16).padStart(4,"0")}) | TSN 0x${f.zcl.tsn.toString(16).padStart(2,"0")} | Cmd 0x${f.zcl.cmd_id.toString(16).padStart(2,"0")}`
+    : "Nieprawidłowy format APSDE";
+
+  div.innerHTML = `
+    <div class="msg-top">
+      <span><span class="badge ${ev.dir}">${ev.dir}</span> ${ev.ts} | <b>${ev.ieee || ev.ip6}</b> (${ev.ip6})</span>
+      <span>${ev.length} B <button style="padding:1px 6px;font-size:10px" class="copy-btn">→ APSDE</button></span>
+    </div>
+    <div class="msg-summary">${f ? f.summary : "?"}</div>
+    <div style="color:#93c5fd;font-size:11px">${hdr}</div>
+    <div class="msg-raw">RAW: ${ev.raw_hex}</div>
+  `;
+  div.querySelector(".copy-btn").onclick = () => loadToBuilder(ev);
+  div.dataset.search = `${ev.dir} ${ev.ip6} ${ev.ieee} ${hdr} ${f ? f.summary : ""} ${ev.raw_hex}`.toLowerCase();
+
+  const list = $("logList");
+  list.prepend(div);
+  while (list.children.length > 300) list.lastChild.remove();
+  applyFilter();
+}
+
+function applyFilter() {
+  const q = $("filterInput").value.trim().toLowerCase();
+  for (const el of $("logList").children) {
+    el.style.display = (!q || el.dataset.search.includes(q)) ? "" : "none";
+  }
+}
+
+function togglePause() {
+  paused = !paused;
+  $("pauseBtn").textContent = paused ? "Wznów" : "Pauza";
+}
+
+// --- START ---
+fetch("/api/config").then(r => r.json()).then(cfg => {
+  if (cfg.scope) $("scopeId").value = cfg.scope;
+  if (cfg.port) $("udpPort").value = cfg.port;
+});
+loadDevices();
+updateHex();
+
+const sse = new EventSource("/api/events");
+sse.onopen = () => $("sseDot").classList.add("ok");
+sse.onerror = () => $("sseDot").classList.remove("ok");
+sse.onmessage = e => appendLog(JSON.parse(e.data));
+</script>
+</body>
+</html>

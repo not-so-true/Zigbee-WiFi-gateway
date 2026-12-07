@@ -16,15 +16,8 @@
 #define WIFI_PASS   "SwietaRodzinka36"
 
 #define WIFI_SERVER_ADDR    "fe80::8afd:c139:1a6a:41af"
-#define WIFI_RAW_PORT       3636
-#define WIFI_MATTER_PORT    6363
-
-struct zigbee_msg_t;
-
-typedef struct __attribute__((packed)) {
-    esp_ip6_addr_t ip6;
-    zigbee_msg_t msg;
-} wifi_raw_frame_t;
+#define WIFI_GATEWAY_PORT   (3636)
+#define WIFI_MGMT_PORT      (9009)
 
 extern esp_netif_t* wifi_netif;
 

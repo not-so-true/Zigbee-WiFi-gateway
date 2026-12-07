@@ -6,7 +6,8 @@
 
 QueueHandle_t wifi_tx_queue;
 
-static atomic_uint pending;
+static atomic_uint pending = 0;
+static uint8_t aps_counter = 0;
 
 
 
@@ -139,65 +140,64 @@ static void zdo_simple_desc_callback(const ezb_zdo_simple_desc_req_result_t *res
 
         return;
     }
-
+    
+    ezb_extaddr_t ieee_addr = {0};
     zigbee_device_t* device = gateway_find_device_by_short(short_addr);
     
-    ezb_extaddr_t ieee_addr = { .u64 = device->ieee_addr };
+    if (device == NULL)
+        ezb_address_extended_by_short(short_addr, &ieee_addr);
+    else
+        ieee_addr.u64 = device->ieee_addr;
 
-    // uint8_t next_ep = device->ep_count;
-    // zigbee_endpoint_t* device_ep = device->ep_list + next_ep;
-    // device->ep_count++;
-
-    ezb_extaddr_t coord_ieee_addr = {0};
-    ezb_get_extended_address(&coord_ieee_addr);
+    if (ieee_addr.u64 == 0) return; // nieznane urządzenie
 
     ezb_zdo_bind_req_t req = {
         .dst_nwk_addr = short_addr,
         .field = {
             .src_addr       = ieee_addr,
             .src_ep         = desc.ep_id,
-            .dst_addr_mode  = EZB_ADDR_MODE_EXT,
-            .dst_addr.extended_addr = coord_ieee_addr,
-            .dst_ep         = 0x01
+            .dst_addr_mode  = EZB_ADDR_MODE_SHORT,
+            .dst_addr.short_addr = 0x0000,
+            .dst_ep         = 0x01,
         },
         .cb = zdo_bind_callback
     };
 
-    // device_ep->ep_id = desc.ep_id;
-
     uint8_t in_count  = desc.app_input_cluster_count;
     uint8_t out_count = desc.app_output_cluster_count;
     
-    // klastry output (Client)
-    for (uint8_t i = in_count; i < in_count + out_count; i++) {
-        ESP_LOGI(TAG_ZIGBEE, "Cluster discovered, type: client, id: 0x%04x", desc.app_cluster_list[i]);
+    struct {
+        uint16_t cluster_id;
+        bool is_binded;
+    } clusters[510] = {0};
 
-        // uint16_t next_cl = device_ep->o_cl_count;
-        // device_ep->o_cl_list[next_cl] = desc.app_cluster_list[i];
-        // device_ep->o_cl_count++;
+    uint8_t cluster_counter = 0;
 
+    // klastry input (Server)
+    for (uint8_t i = 0; i < in_count; i++) {
+        clusters[i].cluster_id == desc.app_cluster_list[i];
+        ESP_LOGI(TAG_ZIGBEE, "Cluster discovered, type: server, id: 0x%04x", desc.app_cluster_list[i]);
+        
         if (is_cluster_to_bind(desc.app_cluster_list[i]) && desc.ep_id < 0xf1) {
+            clusters[i].is_binded = true;
+
             req.field.cluster_id = desc.app_cluster_list[i];
-            ESP_LOGD(TAG_ZIGBEE, "Binding cluster 0x%04x from endpoint %d...", req.field.cluster_id, req.field.src_ep);
-            
+            ESP_LOGD(TAG_ZIGBEE, "Binding 0x%04x from endpoint %d...", req.field.cluster_id, req.field.src_ep);
+
             ezb_zdo_bind_req(&req);
             
             pending++;
         }
     }
 
-    // klastry input (Server)
-    for (uint8_t i = 0; i < in_count; i++) {
-        ESP_LOGI(TAG_ZIGBEE, "Cluster discovered, type: server, id: 0x%04x", desc.app_cluster_list[i]);
-
-        // uint16_t next_cl = device_ep->in_cl_count;
-        // device_ep->in_cl_list[next_cl] = desc.app_cluster_list[i];
-        // device_ep->in_cl_count++;
+    // klastry output (Client)
+    for (uint8_t i = in_count; i < in_count + out_count; i++) {
+        ESP_LOGI(TAG_ZIGBEE, "Cluster discovered, type: client, id: 0x%04x", desc.app_cluster_list[i]);
 
         if (is_cluster_to_bind(desc.app_cluster_list[i]) && desc.ep_id < 0xf1) {
             req.field.cluster_id = desc.app_cluster_list[i];
-            ESP_LOGD(TAG_ZIGBEE, "Binding cluster 0x%04x from endpoint %d...", req.field.cluster_id, req.field.src_ep);
-
+            ESP_LOGD(TAG_ZIGBEE, "Binding 0x%04x from endpoint %d...", req.field.cluster_id, req.field.src_ep);
+            
             ezb_zdo_bind_req(&req);
             
             pending++;
@@ -273,8 +273,8 @@ void zigbee_init(void) {
     ESP_ERROR_CHECK(zigbee_init_descriptors());
 
     ezb_app_signal_add_handler(zigbee_handler);
-    ezb_zcl_raw_command_handler_register(zigbee_rx_callback);
-    //ezb_zcl_core_action_handler_register(zigbee_cluster_handler);
+    //ezb_zcl_raw_command_handler_register(zigbee_rx_callback);
+    ezb_apsde_data_indication_handler_register(zigbee_rx_callback);
     
     // ezb_mem_config_t zigbee_memory_cfg = {
     //     /** The capacity of the buffer pool */
@@ -300,8 +300,9 @@ void zigbee_init(void) {
     
     //ezb_aps_secur_enable_distributed_security(false);
     ezb_bdb_set_primary_channel_set(ZIGBEE_PRIMARY_CHANNELS);
+    ezb_bdb_set_secondary_channel_set(ZIGBEE_SECONDARY_CHANNELS);
 
-    wifi_tx_queue = xQueueCreate(10, sizeof(zigbee_frame_t));
+    wifi_tx_queue = xQueueCreate(12, sizeof(zigbee_apsde_frame_t));
 
     ESP_LOGI(TAG_ZIGBEE, "Initialized successfully");
 }
@@ -470,107 +471,112 @@ bool zigbee_handler(const ezb_app_signal_t* signal) {
     return true;
 }
 
-// void zigbee_cluster_handler(ezb_zcl_core_action_callback_id_t callback_id, void *message) {
-//     if (message == NULL) return;
-// }
+bool zigbee_rx_callback(const ezb_apsde_data_ind_t *ind) {
+    // ZS 2.2.5.1.2 - endpoint = 0 oznacza ramkę ZDO, którą przetworzy stos
+    if (ind->dst_endpoint == 0 || ind->profile_id == EZB_AF_ZDP_PROFILE_ID) return false;
 
-/* callback wywoływany w wątku zigbee przy odbiorze ramki */
-bool zigbee_rx_callback(const ezb_zcl_raw_frame_t* raw_frame) {
-    if (raw_frame == NULL) return false;
+    // wspierane endpointy ZCL to 1-240 oraz niewspierane są profile inne niż HA
+    if (ind->dst_endpoint > 240 || ind->profile_id != EZB_AF_HA_PROFILE_ID) return true;
 
-    ezb_zcl_cmd_hdr_t* header       = raw_frame->header;
-    uint16_t length                 = raw_frame->payload_length;
-    uint8_t* payload                = raw_frame->payload;
+    if (ind->asdu == NULL) return false;
 
-    ezb_zcl_cmd_fc_t frame_control = {0};
-    memcpy(&frame_control, &raw_frame->header->fc, sizeof(ezb_zcl_cmd_fc_t));
+    zigbee_apsde_frame_t frame = {0};
 
-    // ograniczenie payloadu dłuższego niż ustalone ZIGBEE_MAX_PAYLOAD
-    if (length > ZIGBEE_MAX_PAYLOAD) length = ZIGBEE_MAX_PAYLOAD;
-
-    zigbee_frame_t frame = {0};
-
-    switch(header->src_addr.addr_mode) {
-        case EZB_ADDR_MODE_NONE: {
-            break;
-        }
-        case EZB_ADDR_MODE_GROUP: {
-            break;
-        }
+    switch(ind->src_address.addr_mode) {
         case EZB_ADDR_MODE_SHORT: {
-            frame.short_addr  = header->src_addr.u.short_addr;
-
-            const zigbee_device_t* device = gateway_find_device_by_short(frame.short_addr);
-            frame.ieee_addr   = device->ieee_addr;
+            ezb_shortaddr_t short_addr = ind->src_address.u.short_addr;
+            const zigbee_device_t* device = gateway_find_device_by_short(short_addr);
+            if (device == NULL)
+                ezb_address_extended_by_short(short_addr, &frame.addr.ieee);
+            else
+                frame.addr.ieee = device->ieee_addr;
             break;
         }
         case EZB_ADDR_MODE_EXT: {
-            frame.ieee_addr   = header->src_addr.u.extended_addr.u64;
-            
-            const zigbee_device_t* device = gateway_find_device_by_ieee(frame.ieee_addr);
-            frame.short_addr  = device->short_addr;
+            frame.addr.ieee = ind->src_address.u.extended_addr.u64;
             break;
         }
+        default: return true; // brak obsługi niewspieranych trybów adresowania
     }
 
-    frame.msg.src_ep     = header->src_ep;
-    frame.msg.dst_ep     = header->dst_ep;
-    frame.msg.cluster_id = header->cluster_id;
-    frame.msg.profile_id = header->profile_id;
-    frame.msg.frame_type = frame_control.frame_type;
-    frame.msg.manuf_spec = frame_control.manuf_spec;
-    frame.msg.direction  = frame_control.direction;
-    frame.msg.def_resp   = EZB_ZCL_FRAME_DISABLE_DEFAULT_RESPONSE;
+    if (frame.addr.ieee == 0) return true; // nieznane urządzenie
 
-    if (frame_control.manuf_spec == 1) 
-        frame.msg.manuf_code = header->manuf_code;
+    if (ind->dst_address.addr_mode == EZB_ADDR_MODE_SHORT && ind->dst_address.u.short_addr >= 0xfff8)
+        frame.frame_control.delivery_mode = ZIGBEE_BROADCAST_DELIVERY;
     else
-        frame.msg.manuf_code = EZB_ZCL_STD_MANUF_CODE;
+        frame.frame_control.delivery_mode = ZIGBEE_UNICAST_DELIVERY;
     
-    frame.msg.tsn        = header->tsn;
-    frame.msg.cmd_id     = header->cmd_id;
-    frame.msg.length     = length;
+    frame.frame_control.ACK_request = 0; // ACK obsługiwane już na łączu Zigbee
+    frame.dst_ep      = ind->dst_endpoint;
+    frame.cluster_id  = ind->cluster_id;
+    frame.profile_id  = ind->profile_id;
+    frame.src_ep      = ind->src_endpoint;
+    frame.aps_counter = aps_counter;
 
-    if (payload != NULL && length > 0) 
-        memcpy(frame.msg.payload, payload, length);
+    aps_counter++; // inkrementacja systemowego licznika
+
+    frame.payload.frame_control.frame_type   = ind->asdu[0]      & 0b0000'0011;
+    frame.payload.frame_control.manuf_spec   = ind->asdu[0] >> 2 & 0b0000'0001;
+    frame.payload.frame_control.direction    = ind->asdu[0] >> 3 & 0b0000'0001;
+    frame.payload.frame_control.dis_def_rsp  = ind->asdu[0] >> 4 & 0b0000'0001;
+    
+    uint8_t offset = 0;
+
+    if (frame.payload.frame_control.manuf_spec == 1) {
+        frame.payload.manuf_code_LSB = ind->asdu[1];
+        frame.payload.manuf_code_MSB = ind->asdu[2];
+        frame.payload.TSN            = ind->asdu[3];
+        frame.payload.cmd_id         = ind->asdu[4];
+        frame.payload.length         = ind->asdu_length - 5; // ZCL header ma 5B długości
+        offset = 5;
+    } else {
+        frame.payload.TSN            = ind->asdu[1];
+        frame.payload.cmd_id         = ind->asdu[2];
+        frame.payload.length         = ind->asdu_length - 3; // ZCL header ma 3B długości
+        offset = 3;
+    }
+
+    if (frame.payload.length > 0) 
+        memcpy(frame.payload.payload, ind->asdu + offset, (size_t) frame.payload.length);
     
     ezb_zcl_status_t rsp_status = EZB_ZCL_STATUS_SUCCESS;
+
     if (xQueueSend(wifi_tx_queue, &frame, 0) != errQUEUE_FULL)
         program_state_post(PROCESSING);
     else 
         rsp_status = EZB_ZCL_STATUS_FAIL;
     
-    bool def_rsp_needed = frame_control.disable_def_resp == EZB_ZCL_FRAME_ENABLE_DEFAULT_RESPONSE && 
-                            !(frame.msg.cmd_id == EZB_ZCL_CMD_DEFAULT_RESPONSE && 
-                            frame.msg.frame_type == EZB_ZCL_FRAME_TYPE_COMMON);
+    // bool def_rsp_needed = frame.payload.frame_control.dis_def_rsp == EZB_ZCL_FRAME_ENABLE_DEFAULT_RESPONSE && 
+    //                         !(frame.payload.frame_control.frame_type == EZB_ZCL_FRAME_TYPE_COMMON &&
+    //                         frame.payload.cmd_id == EZB_ZCL_CMD_DEFAULT_RESPONSE);
 
-    // obsługa defaultowej odpowiedzi
-    if (def_rsp_needed) {
-        ezb_zcl_default_rsp_cmd_t req = {
-            .cmd_ctrl = {
-                .dst_addr = {
-                    .addr_mode = EZB_ADDR_MODE_SHORT,
-                    .u.short_addr = frame.short_addr
-                },
-                .dst_ep     = frame.msg.src_ep,
-                .src_ep     = frame.msg.dst_ep,
-                .cluster_id = frame.msg.cluster_id,
-                .manuf_code = frame.msg.manuf_code,
-                .fc = {
-                    .manuf_specific  = frame.msg.manuf_spec,
-                    .direction       = !frame.msg.direction,
-                    .dis_default_rsp = EZB_ZCL_FRAME_DISABLE_DEFAULT_RESPONSE
-                }
-            },
-            .payload = {
-                .tsn = frame.msg.tsn,
-                .rsp_to_cmd  = frame.msg.cmd_id,
-                .status_code = rsp_status
-            }
-        };
+    // // obsługa default response
+    // if (def_rsp_needed) {
+    //     ezb_zcl_default_rsp_cmd_t req = {
+    //         .cmd_ctrl = {
+    //             .dst_addr = {
+    //                 .addr_mode = EZB_ADDR_MODE_SHORT,
+    //                 .u.short_addr = ind->src_address.u.short_addr,
+    //             },
+    //             .dst_ep     = frame.src_ep,
+    //             .src_ep     = frame.dst_ep,
+    //             .cluster_id = frame.cluster_id,
+    //             .manuf_code = frame.payload.manuf_code_MSB << 8 & frame.payload.manuf_code_LSB,
+    //             .fc = {
+    //                 .manuf_specific  = frame.payload.frame_control.manuf_spec,
+    //                 .direction       = !frame.payload.frame_control.direction,
+    //                 .dis_default_rsp = EZB_ZCL_FRAME_DISABLE_DEFAULT_RESPONSE,
+    //             }
+    //         },
+    //         .payload = {
+    //             .tsn = frame.payload.TSN,
+    //             .rsp_to_cmd  = frame.payload.cmd_id,
+    //             .status_code = rsp_status
+    //         }
+    //     };
 
-        ezb_zcl_default_rsp_cmd_req(&req);
-    }
+    //     ezb_zcl_default_rsp_cmd_req(&req);
+    // }
 
     return true;
 }
