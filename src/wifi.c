@@ -11,7 +11,7 @@ QueueHandle_t wifi_rx_queue;
 QueueHandle_t mgmt_tx_queue;
 QueueHandle_t mgmt_rx_queue;
 
-static ip_addr_t SERVER_IP = {0};
+static ip_addr_t SERVER_IP = { .type = IPADDR_TYPE_V6 };
 static struct udp_pcb* udp_gateway_socket = NULL;
 static struct udp_pcb* udp_mgmt_socket = NULL;
 static uint8_t mgmt_counter = 0;
@@ -152,26 +152,26 @@ void udp_rx_callback(void* arg, struct udp_pcb* pcb, struct pbuf* packet, const 
 
             mgmt_frame_t frame = {0};
 
-            // pobranie adresu docelowego ramki UDP
-            esp_ip6_addr_t ip6 = {0};
-            memcpy(&ip6.addr, ip_2_ip6(ip_current_dest_addr()), sizeof(ip6.addr));
+            // // pobranie adresu docelowego ramki UDP
+            // esp_ip6_addr_t ip6 = {0};
+            // memcpy(&ip6.addr, ip_2_ip6(ip_current_dest_addr()), sizeof(ip6.addr));
 
-            ezb_extaddr_t dst_addr = {0};
-            gateway_ieee_from_ipv6(&dst_addr.u64, &ip6);
+            // ezb_extaddr_t dst_addr = {0};
+            // gateway_ieee_from_ipv6(&dst_addr.u64, &ip6);
+            
+            // ezb_extaddr_t coord_addr = {0};
+            // ezb_get_extended_address(&coord_addr);
 
-            ezb_extaddr_t coord_addr = {0};
-            ezb_get_extended_address(&coord_addr);
-
-            // weryfikacja adresacji ramki MGMT
-            if (memcmp(&dst_addr, &coord_addr, sizeof(ezb_extaddr_t)) != 0) {
-                pbuf_free(packet);
-                return;
-            }
+            // // weryfikacja adresacji ramki MGMT
+            // if (memcmp(&dst_addr, &coord_addr, sizeof(ezb_extaddr_t)) != 0) {
+            //     pbuf_free(packet);
+            //     return;
+            // }
 
             pbuf_copy_partial(packet, &frame, total_length, 0);
 
-            if (xQueueSend(mgmt_rx_queue, &frame, pdMS_TO_TICKS(10000)) == errQUEUE_FULL)
-                ESP_LOGE(TAG_MGMT, "Error at RX, frame processing timeout");
+            if (xQueueSend(mgmt_rx_queue, &frame, pdMS_TO_TICKS(100)) == errQUEUE_FULL)
+                ESP_LOGW(TAG_MGMT, "Error at RX, frame processing timeout");
             else
                 program_state_post(PROCESSING);
         } break;
@@ -239,6 +239,8 @@ void udp_rx_callback(void* arg, struct udp_pcb* pcb, struct pbuf* packet, const 
 }
 
 void mgmt_tx_task(void *pvParameters) {
+    struct netif* lwip_netif = (struct netif*) esp_netif_get_netif_impl(wifi_netif);
+
     err_t err = ERR_OK;
     mgmt_frame_t frame = {0};
 
@@ -260,7 +262,7 @@ void mgmt_tx_task(void *pvParameters) {
             LOCK_TCPIP_CORE();
             // trzykrotna próba wysłania pakietu
             for (int8_t i = 3; i > 0; i--) {
-                err = udp_sendto(udp_mgmt_socket, packet, &SERVER_IP, WIFI_MGMT_PORT);
+                err = udp_sendto_if(udp_mgmt_socket, packet, &SERVER_IP, WIFI_MGMT_PORT, lwip_netif);
                 if (err == ERR_OK) {
                     ESP_LOGD(TAG_MGMT, "TX with TSN %d", frame.TSN);
                     program_state_post(DONE);
@@ -300,6 +302,8 @@ void mgmt_rx_task(void *pvParameters) {
 
                 xQueueSend(mgmt_tx_queue, &rsp, 0);
             }
+
+            ESP_LOGD(TAG_MGMT, "RX with TSN %d", frame.TSN);
 
             switch (frame.cmd) {
                 case MGMT_CMD_ACK: {

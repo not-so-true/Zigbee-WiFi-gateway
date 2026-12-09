@@ -5,7 +5,7 @@
 
 #define TOOLS_LED_PIN 8
 
-#define TOOLS_GET_BYTE(data, pos) (data >> pos)
+#define TOOLS_GET_BYTE(data, pos)   ((data >> (pos * 8)) & 0xFF)
 
 void led_init(void);
 

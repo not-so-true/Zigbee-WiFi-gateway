@@ -192,7 +192,7 @@ static void zdo_simple_desc_callback(const ezb_zdo_simple_desc_req_result_t *res
         .data[6] = TOOLS_GET_BYTE(ieee_addr.u64, 6),
         .data[7] = TOOLS_GET_BYTE(ieee_addr.u64, 7),
         .data[8] = desc.ep_id,
-        .data[9] = MGMT_SERVER_CLUSTER(out_count), // obcięcie do 7b, bo najczęściej mniej niż 128 
+        .data[9] = MGMT_CLIENT_CLUSTER(out_count), // obcięcie do 7b, bo najczęściej mniej niż 128 
     };
 
     // klastry output (Client)
@@ -200,10 +200,10 @@ static void zdo_simple_desc_callback(const ezb_zdo_simple_desc_req_result_t *res
         uint16_t current_cluster = desc.app_cluster_list[i];
 
         // zapis do ramki MGMT dla serwera
-        report_input.data[report_input.length] = (uint8_t) TOOLS_GET_BYTE(current_cluster, 0);
-        report_input.length++;
-        report_input.data[report_input.length] = (uint8_t) TOOLS_GET_BYTE(current_cluster, 1);
-        report_input.length++;
+        report_output.data[report_output.length] = (uint8_t) TOOLS_GET_BYTE(current_cluster, 0);
+        report_output.length++;
+        report_output.data[report_output.length] = (uint8_t) TOOLS_GET_BYTE(current_cluster, 1);
+        report_output.length++;
 
         ESP_LOGI(TAG_ZIGBEE, "Cluster discovered, type: client, id: 0x%04x", current_cluster);
 
@@ -370,8 +370,6 @@ bool zigbee_handler(const ezb_app_signal_t* signal) {
                     ESP_LOGI(TAG_ZIGBEE, "Device reboot, network recreated");
                     program_state_post(DONE);
                 }
-
-                xEventGroupSetBits(event_group, ZIGBEE_BIT);
             } else {
                 ESP_LOGE(TAG_ZIGBEE, "Network initialisation failure (status: 0x%02x), retrying...", params.status);
                 program_state_post(ERROR);
@@ -572,7 +570,7 @@ bool zigbee_rx_callback(const ezb_apsde_data_ind_t *ind) {
     if (frame.payload.length > 0) 
         memcpy(frame.payload.payload, ind->asdu + offset, (size_t) frame.payload.length);
 
-    if (xQueueSend(wifi_tx_queue, &frame, pdMS_TO_TICKS(10000)) == errQUEUE_FULL)
+    if (xQueueSend(wifi_tx_queue, &frame, pdMS_TO_TICKS(100)) == errQUEUE_FULL)
         ESP_LOGE(TAG_ZIGBEE, "Error at RX, frame processing timeout");
     else
         program_state_post(PROCESSING);
@@ -600,7 +598,7 @@ void zigbee_print_network_info(void) {
         ESP_LOGI(TAG_ZIGBEE, "======== NETWORK INFO =========");
         ESP_LOGI(TAG_ZIGBEE, "Channel:     %d", channel);
         ESP_LOGI(TAG_ZIGBEE, "PAN ID:      0x%04X", panid);
-        ESP_LOGI(TAG_ZIGBEE, "Ext PAN ID:  0x%016llX", extpanid.u64);
+        ESP_LOGI(TAG_ZIGBEE, "Ext PAN ID:  "IEEESTR, IEEE2STR(extpanid.u64));
         ESP_LOGI(TAG_ZIGBEE, "Coord Addr:  0x%04X", shortaddr);
         ESP_LOGI(TAG_ZIGBEE, "Coord MAC:   "IEEESTR, IEEE2STR(extaddr.u64));
         ESP_LOGI(TAG_ZIGBEE, "===============================");

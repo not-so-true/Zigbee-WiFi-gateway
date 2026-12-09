@@ -42,7 +42,7 @@ void app_main(void) {
 
     zigbee_init();
 
-    xTaskCreate(zigbee_stack_task, "zigbee_stack", 8192, NULL, 10, &zigbee_stack_handle);
+    xTaskCreate(zigbee_stack_task, "zigbee_stack", 8192, NULL, 12, &zigbee_stack_handle);
 
     // oczekiwanie na formację sieci Zigbee, ze względu na wymagające skanowanie kanałów
     xEventGroupWaitBits(event_group, ZIGBEE_BIT, pdFALSE, pdTRUE, portMAX_DELAY);
@@ -57,7 +57,7 @@ void app_main(void) {
 
     xTaskCreate(mgmt_rx_task, "mgmt_rx", 6144, NULL, 16, &mgmt_rx_handle);
     xTaskCreate(mgmt_tx_task, "mgmt_tx", 6144, NULL, 14, &mgmt_tx_handle);
-    xTaskCreate(wifi_rx_task, "wifi_rx", 6144, NULL, 12, &wifi_rx_handle);
+    xTaskCreate(wifi_rx_task, "wifi_rx", 6144, NULL, 10, &wifi_rx_handle);
     xTaskCreate(wifi_tx_task, "wifi_tx", 6144, NULL, 8, &wifi_tx_handle);
 
     while (1) {

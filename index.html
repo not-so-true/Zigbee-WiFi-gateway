@@ -54,7 +54,6 @@
   .section { border: 1px solid var(--border); border-radius: 6px; padding: 10px; margin-bottom: 12px; background: #131620; }
   .section h3 { margin: 0 0 8px 0; font-size: 12px; text-transform: uppercase; letter-spacing: .5px; color: var(--muted); }
   .grid2 { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
-  .grid3 { display: grid; grid-template-columns: 1fr 1fr 1fr; gap: 8px; }
   .field { display: flex; flex-direction: column; gap: 3px; }
   .field label { font-size: 11px; color: var(--muted); }
   .btn-row { display: flex; gap: 6px; flex-wrap: wrap; margin-top: 6px; }
@@ -72,14 +71,12 @@
   .msg-summary { color: #fff; font-weight: 600; margin: 2px 0; }
   .msg-raw { color: var(--muted); font-size: 11px; word-break: break-all; }
 
-  /* Lista urządzeń z MGMT_CMD_REPORT_ED */
   .dev-list { flex: 1; overflow-y: auto; padding: 8px; display: flex; flex-direction: column; gap: 8px; }
   .dev-card { border: 1px solid var(--border); border-radius: 6px; padding: 9px; background: #12151e; cursor: pointer; transition: .15s; }
   .dev-card:hover { border-color: var(--accent); }
   .dev-card.selected { border-color: var(--accent); background: rgba(59,130,246,.08); }
-  .dev-ieee { font-family: Consolas, monospace; font-size: 12px; font-weight: 700; color: #fff; display: flex; justify-content: space-between; }
-  .dev-ip6 { font-family: Consolas, monospace; font-size: 11px; color: var(--muted); margin: 2px 0 6px; word-break: break-all; }
-  .ep-block { margin-top: 5px; padding-top: 5px; border-top: 1px solid #222736; font-size: 11px; }
+  .dev-head { font-family: Consolas, monospace; font-size: 12px; font-weight: 700; color: #fff; display: flex; justify-content: space-between; gap: 6px; word-break: break-all; }
+  .ep-block { margin-top: 6px; padding-top: 5px; border-top: 1px solid #222736; font-size: 11px; }
   .ep-title { color: #93c5fd; font-weight: 600; margin-bottom: 3px; }
   .cl-chips { display: flex; flex-wrap: wrap; gap: 4px; margin-top: 2px; }
   .chip { font-family: Consolas, monospace; font-size: 10px; padding: 2px 5px; border-radius: 4px; border: 1px solid var(--border); cursor: pointer; }
@@ -97,7 +94,6 @@
   <h1>Zigbee-IPv6</h1>
   <span id="sseDot" class="status-dot" title="Status połączenia SSE"></span>
 
-  <!-- Kafelki przełączania widoków -->
   <div class="nav-tiles">
     <div id="tile-zigbee" class="nav-tile active-zb" onclick="switchView('zigbee')">
       Zigbee <small>: 3636</small>
@@ -107,17 +103,15 @@
     </div>
   </div>
 
-  <!-- Kontekstowe pola dla Zigbee -->
   <div id="hdr-zigbee" class="hdr-controls">
-    <input id="targetAddr" placeholder="Docelowe IPv6 urządzenia" style="width:265px" oninput="localStorage.setItem('zb_target', this.value)">
+    <input id="targetAddr" placeholder="Docelowy adres IPv6 urządzenia (fe80::...)" style="width:280px" oninput="localStorage.setItem('zb_target', this.value)">
     <input id="dstEpGlobal" type="number" value="1" min="1" max="240" title="Domyślny Dst EP" style="width:60px">
     <input id="udpPort" type="number" value="3636" title="Port Zigbee" style="width:72px">
     <input id="scopeId" placeholder="Scope" style="width:72px" oninput="syncScope(this.value)">
   </div>
 
-  <!-- Kontekstowe pola dla Management -->
   <div id="hdr-mgmt" class="hdr-controls" style="display:none">
-    <input id="mgmtTargetAddr" placeholder="IPv6 koordynatora (bramki)" style="width:265px" oninput="localStorage.setItem('mg_target', this.value)">
+    <input id="mgmtTargetAddr" placeholder="Adres IPv6 bramki (fe80::...)" style="width:280px" oninput="localStorage.setItem('mg_target', this.value)">
     <input id="mgmtPort" type="number" value="9009" title="Port Management" style="width:72px">
     <input id="scopeIdMgmt" placeholder="Scope" style="width:72px" oninput="syncScope(this.value)">
   </div>
@@ -125,7 +119,6 @@
 
 <!-- ==================== WIDOK 1: ZIGBEE (3 KOLUMNY) ==================== -->
 <main id="view-zigbee" class="view active">
-  <!-- LEWA: KREATOR APSDE + SCENARIUSZE -->
   <div class="panel">
     <div class="tabs">
       <div class="tab active" onclick="openSubTab('zb', 'apsde', this)">APSDE</div>
@@ -141,7 +134,7 @@
         <div class="grid2">
           <div class="field"><label>Dst EP</label><input id="a_dst_ep" type="number" value="1" oninput="updateHex()"></div>
           <div class="field"><label>Src EP</label><input id="a_src_ep" type="number" value="1" oninput="updateHex()"></div>
-          <div class="field"><label>APS Counter (puste=auto)</label><input id="a_cnt" placeholder="auto" oninput="updateHex()"></div>
+          <div class="field"><label>APS Counter</label><input id="a_cnt" placeholder="auto" oninput="updateHex()"></div>
           <div class="field"><label>Cluster ID (hex)</label><input id="a_cluster" value="0x0006" oninput="updateHex()"></div>
           <div class="field"><label>Profile ID (hex)</label><input id="a_profile" value="0x0104" oninput="updateHex()"></div>
           <div class="field"><label>Delivery Mode</label>
@@ -166,21 +159,24 @@
             <select id="z_ddr" onchange="updateHex()"><option value="0">0 Enable</option><option value="1">1 Disable</option></select>
           </div>
           <div class="field"><label>Manuf. Specific</label>
-            <select id="z_ms" onchange="updateHex()"><option value="0">0 Nie (3 B)</option><option value="1">1 Tak (5 B)</option></select>
+            <select id="z_ms" onchange="updateHex()"><option value="0">0 Disable </option><option value="1">1 Enable</option></select>
           </div>
           <div class="field"><label>Manuf. Code (hex)</label><input id="z_mc" value="0x0000" oninput="updateHex()"></div>
-          <div class="field"><label>TSN (puste=auto)</label><input id="z_tsn" placeholder="auto" oninput="updateHex()"></div>
+          <div class="field"><label>TSN</label><input id="z_tsn" placeholder="auto" oninput="updateHex()"></div>
           <div class="field"><label>Cmd ID (hex)</label><input id="z_cmd" value="0x02" oninput="updateHex()"></div>
         </div>
-        <div class="field" style="margin-top:8px">
-          <label>Payload HEX (np. "fe 0a 00")</label>
-          <input id="z_payload" placeholder="opcjonalny payload w hex" oninput="updateHex()">
+      </div>
+	  <div class="section">
+		<h3>Payload ZCL</h3>
+		<div class="field" style="margin-top:8px">
+          <label>Payload (hex)</label>
+          <input id="z_payload" placeholder="opcjonalny" oninput="updateHex()">
         </div>
         <div class="hex-preview" id="hexPreview"></div>
         <div class="btn-row">
           <button class="primary" onclick="sendFromBuilder()">Wyślij ramkę APSDE</button>
         </div>
-      </div>
+	  </div>
     </div>
 
     <div id="zb-bulb" class="tab-content">
@@ -195,7 +191,7 @@
         </div>
       </div>
       <div class="section">
-        <h3>Jasność (0x0008 / Cmd 0x04)</h3>
+        <h3>Jasność (CL 0008 / CMD 04)</h3>
         <div class="grid2">
           <div class="field"><label>Poziom: <b id="lvlVal">127</b> / 254</label>
             <input id="bulbLvl" type="range" min="0" max="254" value="127" oninput="lvlVal.textContent=this.value">
@@ -208,7 +204,7 @@
         </div>
       </div>
       <div class="section">
-        <h3>Temperatura bieli CCT (0x0300 / Cmd 0x0A)</h3>
+        <h3>Temperatura bieli (CL 0300 / CMD 0A)</h3>
         <div class="field"><label>Barwa: <b id="cctVal">3000</b> K</label>
           <input id="bulbCct" type="range" min="2000" max="6500" step="100" value="3000" oninput="cctVal.textContent=this.value">
         </div>
@@ -220,7 +216,7 @@
         </div>
       </div>
       <div class="section">
-        <h3>Kolor RGB (0x0300 / Cmd 0x06 Hue+Sat)</h3>
+        <h3>Kolor RGB (CL 0300 / CMD 06)</h3>
         <div class="btn-row" style="align-items:center">
           <input id="bulbColor" type="color" value="#ff3300" style="width:55px;height:32px;padding:2px">
           <button class="primary" onclick="sendRgbHex(bulbColor.value)">Ustaw kolor</button>
@@ -233,21 +229,21 @@
 
     <div id="zb-thermo" class="tab-content">
       <div class="section">
-        <h3>Odczyt bieżący (Read Attributes)</h3>
+        <h3>Odczyt atrybutów</h3>
         <div class="btn-row">
-          <button class="primary" onclick="sendReadAttr(0x0402, [0x0000])">Temperatura (0x0402)</button>
-          <button onclick="sendReadAttr(0x0405, [0x0000])">Wilgotność (0x0405)</button>
-          <button onclick="sendReadAttr(0x0001, [0x0021, 0x0020])">Bateria (0x0001)</button>
+          <button class="primary" onclick="sendReadAttr(0x0402, [0x0000])">Temperatura</button>
+          <button onclick="sendReadAttr(0x0405, [0x0000])">Wilgotność</button>
+          <button onclick="sendReadAttr(0x0001, [0x0021, 0x0020])">Bateria</button>
         </div>
       </div>
       <div class="section">
-        <h3>Konfiguracja raportowania (ZCL Global 0x06 OTA)</h3>
+        <h3>Konfiguracja raportowania</h3>
         <div class="grid2">
           <div class="field"><label>Parametr</label>
             <select id="thParam" onchange="updateThermoPreset()">
-              <option value="temp">Temperatura (0x0402 / 0x0000, int16)</option>
-              <option value="hum">Wilgotność (0x0405 / 0x0000, uint16)</option>
-              <option value="bat">Bateria % (0x0001 / 0x0021, uint8)</option>
+              <option value="temp">Temperatura</option>
+              <option value="hum">Wilgotność</option>
+              <option value="bat">Bateria</option>
             </select>
           </div>
           <div class="field"><label>Delta (<span id="thUnit">°C</span>)</label><input id="thDelta" type="number" step="0.1" value="0.5"></div>
@@ -256,14 +252,14 @@
         </div>
         <div class="btn-row">
           <button class="primary" onclick="sendThermoReport()">Wyślij Configure Reporting</button>
-          <button onclick="sendThermoReadCfg()">Odczytaj konfigurację (0x08)</button>
+          <button onclick="sendThermoReadCfg()">Odczytaj konfigurację</button>
         </div>
       </div>
     </div>
 
     <div id="zb-relay" class="tab-content">
       <div class="section">
-        <h3>Przekaźnik (0x0006)</h3>
+        <h3>Zasilanie</h3>
         <div class="btn-row">
           <button class="primary" onclick="sendZcl(0x0006, 1, 0x01)">ON</button>
           <button onclick="sendZcl(0x0006, 1, 0x00)">OFF</button>
@@ -273,16 +269,16 @@
         </div>
       </div>
       <div class="section">
-        <h3>Power Meter – Odczyt (0x0B04 / 0x0702)</h3>
+        <h3>Odczyt pomiaru mocy</h3>
         <div class="btn-row">
-          <button class="primary" onclick="sendReadAttr(0x0B04, [0x0505, 0x0508, 0x050B])">V / I / W (0x0B04)</button>
-          <button onclick="sendReadAttr(0x0B04, [0x050B])">Moc czynna (0x050B)</button>
-          <button onclick="sendReadAttr(0x0702, [0x0000])">Energia kWh (0x0702)</button>
-          <button onclick="sendReadAttr(0x0702, [0x0400])">Moc chwilowa (0x0400)</button>
+          <button class="primary" onclick="sendReadAttr(0x0B04, [0x0505, 0x0508, 0x050B])">V / I / W</button>
+          <button onclick="sendReadAttr(0x0B04, [0x050B])">Moc czynna</button>
+          <button onclick="sendReadAttr(0x0702, [0x0000])">Energia kWh</button>
+          <button onclick="sendReadAttr(0x0702, [0x0400])">Moc chwilowa</button>
         </div>
       </div>
       <div class="section">
-        <h3>Raportowanie mocy (0x0B04 / 0x050B int16)</h3>
+        <h3>Raportowanie mocy</h3>
         <div class="grid2">
           <div class="field"><label>Min [s]</label><input id="pmMin" type="number" value="5"></div>
           <div class="field"><label>Max [s]</label><input id="pmMax" type="number" value="60"></div>
@@ -297,26 +293,26 @@
 
     <div id="zb-ikea" class="tab-content">
       <div class="section">
-        <h3>Diagnostyka przycisku (IKEA RODRET / STYRBAR)</h3>
+        <h3>Diagnostyka &amp; Identyfikacja</h3>
         <p style="font-size:12px;color:var(--muted);margin:0 0 8px 0">
-          Urządzenie bateryjne śpi (Sleepy End Device) — kliknij przycisk tuż przed wysłaniem komendy.
+          Sleepy End Device — kliknij przycisk tuż przed wysłaniem komendy.
         </p>
         <div class="btn-row">
           <button class="primary" onclick="sendReadAttr(0x0000, [0x0004, 0x0005])">Model / Producent</button>
-          <button onclick="sendReadAttr(0x0001, [0x0021, 0x0020])">Bateria % / V</button>
+          <button onclick="sendReadAttr(0x0001, [0x0021, 0x0020])">Bateria</button>
           <button onclick="sendReadAttr(0x0020, [0x0000])">Poll Check-in</button>
-          <button onclick="sendZcl(0x0003, 1, 0x00, u16(5))">Identify 5s</button>
+          <button onclick="sendZcl(0x0003, 1, 0x00, u16(5))">Identify</button>
         </div>
       </div>
       <div class="section">
-        <h3>Raportowanie baterii (0x0001 / 0x0021)</h3>
+        <h3>Raportowanie baterii (CL 0001 / CMD 0021)</h3>
         <div class="grid2">
           <div class="field"><label>Min [s]</label><input id="ikMin" type="number" value="3600"></div>
           <div class="field"><label>Max [s]</label><input id="ikMax" type="number" value="43200"></div>
           <div class="field"><label>Delta [%]</label><input id="ikDelta" type="number" value="2"></div>
         </div>
         <div class="btn-row">
-          <button class="primary" onclick="sendConfigReport(0x0001, 0x0021, 0x20, +ikMin.value, +ikMax.value, +ikDelta.value * 2)">Ustaw raport baterii</button>
+          <button class="primary" onclick="sendConfigReport(0x0001, 0x0021, 0x20, +ikMin.value, +ikMax.value, +ikDelta.value * 2)">Ustaw raport Baterii</button>
         </div>
       </div>
     </div>
@@ -326,7 +322,7 @@
   <div class="panel">
     <div class="log-header">
       <strong style="font-size:13px">Monitor Zigbee</strong>
-      <input id="zbFilter" placeholder="Filtruj (IPv6 / IEEE / Cluster)" style="flex:1" oninput="applyFilter('zb')">
+      <input id="zbFilter" placeholder="Filtruj (IPv6 / Cluster / tekst)" style="flex:1" oninput="applyFilter('zb')">
       <button id="zbPauseBtn" onclick="togglePause('zb')">Pauza</button>
       <button onclick="$('zbLogList').innerHTML=''">Wyczyść</button>
     </div>
@@ -347,19 +343,17 @@
 
 <!-- ==================== WIDOK 2: MANAGEMENT (2 KOLUMNY) ==================== -->
 <main id="view-mgmt" class="view">
-  <!-- LEWA: KREATOR MGMT + KOMENDY Z mgmt.h -->
   <div class="panel">
     <div class="tabs">
       <div class="tab active" onclick="openSubTab('mg', 'raw', this)">RAW</div>
       <div class="tab" onclick="openSubTab('mg', 'cmds', this)">Komendy</div>
     </div>
 
-    <!-- SUROWA RAMKA MGMT -->
     <div id="mg-raw" class="tab-content active">
       <div class="section">
         <h3>Nagłówek MGMT (3 B)</h3>
         <div class="grid2">
-          <div class="field"><label>Komenda (cmd)</label>
+          <div class="field"><label>Komenda</label>
             <select id="m_cmd" onchange="updateMgmtHex()">
               <option value="0x00">ACK</option>
               <option value="0x01">SET_WIFI</option>
@@ -367,23 +361,25 @@
               <option value="0x03" selected>START_PAIRING</option>
             </select>
           </div>
-          <div class="field"><label>TSN (puste=auto)</label><input id="m_tsn" placeholder="auto" oninput="updateMgmtHex()"></div>
+          <div class="field"><label>TSN</label><input id="m_tsn" placeholder="auto" oninput="updateMgmtHex()"></div>
         </div>
-        <div class="field" style="margin-top:8px">
-          <label>Payload HEX</label>
+      </div>
+	  <div class="section">
+        <h3>Payload MGMT</h3>
+		<div class="field" style="margin-top:8px">
+          <label>Payload (hex)</label>
           <input id="m_payload" value="78" placeholder="np. 78 (120 s)" oninput="updateMgmtHex()">
         </div>
         <div class="hex-preview" id="mgmtHexPreview"></div>
         <div class="btn-row">
           <button class="primary mgmt-btn" onclick="sendMgmtFromBuilder()">Wyślij ramkę MGMT</button>
         </div>
-      </div>
+	  </div>
     </div>
 
-    <!-- GOTOWE SCENARIUSZE Z mgmt.h -->
     <div id="mg-cmds" class="tab-content">
       <div class="section">
-        <h3>Start parowania Zigbee</h3>
+        <h3>Parowanie Zigbee</h3>
         <div class="grid2">
           <div class="field"><label>Czas otwarcia sieci [s]</label><input id="mgPairSec" type="number" min="0" max="255" value="120"></div>
           <div class="field" style="justify-content:flex-end">
@@ -393,7 +389,7 @@
         <div class="btn-row">
           <button onclick="sendMgmt(0x03, '', u8(60))">60 s</button>
           <button onclick="sendMgmt(0x03, '', u8(180))">180 s</button>
-          <button onclick="sendMgmt(0x03, '', u8(0))">Zamknij</button>
+          <button onclick="sendMgmt(0x03, '', u8(0))">Zamknij	</button>
         </div>
       </div>
 
@@ -404,15 +400,15 @@
           <input id="mgServerIp6" placeholder="np. fe80::8afd:c139:1a6a:41af">
         </div>
         <div class="btn-row">
-          <button class="primary mgmt-btn" onclick="sendMgmtSetServer()">Ustaw serwer IPv6</button>
+          <button class="primary mgmt-btn" onclick="sendMgmtSetServer()">Ustaw serwer</button>
         </div>
       </div>
 
       <div class="section">
         <h3>Konfiguracja Wi-Fi</h3>
         <div class="grid2">
-          <div class="field"><label>SSID</label><input id="mgWifiSsid" maxlength="31" placeholder="Nazwa sieci + \0"></div>
-          <div class="field"><label>Hasło</label><input id="mgWifiPass" type="password" maxlength="63" placeholder="Hasło + \0"></div>
+          <div class="field"><label>SSID (32 B)</label><input id="mgWifiSsid" maxlength="31" placeholder="Nazwa sieci + \0"></div>
+          <div class="field"><label>Hasło (64 B)</label><input id="mgWifiPass" type="password" maxlength="63" placeholder="Hasło + \0"></div>
         </div>
         <div class="btn-row">
           <button class="primary mgmt-btn" onclick="sendMgmtSetWifi()">Zmień Wi-Fi</button>
@@ -442,7 +438,7 @@
   <div class="panel">
     <div class="log-header">
       <strong style="font-size:13px">Monitor Management</strong>
-      <input id="mgFilter" placeholder="Filtruj (cmd / TSN)" style="flex:1" oninput="applyFilter('mg')">
+      <input id="mgFilter" placeholder="Filtruj (CMD / TSN / IPv6)" style="flex:1" oninput="applyFilter('mg')">
       <button id="mgPauseBtn" onclick="togglePause('mg')">Pauza</button>
       <button onclick="$('mgLogList').innerHTML=''">Wyczyść</button>
     </div>
@@ -455,7 +451,7 @@
 <script>
 const $ = id => document.getElementById(id);
 const pauseState = { zb: false, mg: false };
-let selectedIeee = "";
+let selectedIp6 = "";
 
 const u8  = v => ((v & 0xFF)).toString(16).padStart(2, "0");
 const u16 = v => u8(v) + u8(v >> 8);
@@ -471,7 +467,6 @@ function toast(msg, isErr = false) {
   el._t = setTimeout(() => el.style.display = "none", 3000);
 }
 
-// --- PRZEŁĄCZANIE KAFELKÓW GŁÓWNYCH ---
 function switchView(view) {
   $("view-zigbee").classList.toggle("active", view === "zigbee");
   $("view-mgmt").classList.toggle("active", view === "mgmt");
@@ -495,7 +490,6 @@ function syncScope(val) {
   localStorage.setItem("zb_scope", val);
 }
 
-// --- HELPERY KONWERSJI DLA MGMT ---
 function strToFixedHex(str, totalLen) {
   const bytes = new Uint8Array(totalLen);
   const enc = new TextEncoder().encode(str);
@@ -567,7 +561,7 @@ function updateHex() {
 
 async function sendFrame(aps, zcl) {
   const target = $("targetAddr").value.trim();
-  if (!target) return toast("Wybierz urządzenie z listy lub podaj IPv6/IEEE!", true);
+  if (!target) return toast("Wybierz urządzenie z listy lub podaj adres IPv6!", true);
   try {
     const res = await fetch("/api/send", {
       method: "POST",
@@ -600,7 +594,6 @@ function sendConfigReport(clusterId, attrId, dataType, minInt, maxInt, changeVal
   sendZcl(clusterId, 0, 0x06, u8(0x00) + u16(attrId) + u8(dataType) + u16(minInt) + u16(maxInt) + changeHex);
 }
 
-// Scenariusze Zigbee
 function sendCct(kelvin) {
   const mireds = Math.max(153, Math.min(500, Math.round(1_000_000 / kelvin)));
   sendZcl(0x0300, 1, 0x0A, u16(mireds) + u16(+$("bulbTrans").value || 10));
@@ -652,7 +645,7 @@ function updateMgmtHex() {
 
 async function sendMgmt(cmd, tsn, payloadHex) {
   const target = $("mgmtTargetAddr").value.trim();
-  if (!target) return toast("Podaj adres IPv6 lub IEEE koordynatora (bramki)!", true);
+  if (!target) return toast("Podaj adres IPv6 bramki!", true);
   try {
     const res = await fetch("/api/mgmt/send", {
       method: "POST",
@@ -694,7 +687,8 @@ function renderDevices(devices) {
   list.innerHTML = "";
   devices.forEach(dev => {
     const card = document.createElement("div");
-    card.className = "dev-card" + (dev.ieee === selectedIeee ? " selected" : "");
+    card.className = "dev-card" + (dev.ip6 === selectedIp6 ? " selected" : "");
+    card.dataset.ip6 = dev.ip6;
     card.onclick = () => selectReportedDevice(dev, null, null);
 
     let epsHtml = "";
@@ -705,8 +699,7 @@ function renderDevices(devices) {
     }
 
     card.innerHTML = `
-      <div class="dev-ieee"><span>${dev.ieee}</span><span style="color:var(--muted);font-weight:400">${dev.last_seen}</span></div>
-      <div class="dev-ip6">${dev.ip6}</div>
+      <div class="dev-head"><span>${dev.ip6}</span><span style="color:var(--muted);font-weight:400;white-space:nowrap">${dev.last_seen}</span></div>
       ${epsHtml}
     `;
 
@@ -721,7 +714,7 @@ function renderDevices(devices) {
 }
 
 function selectReportedDevice(dev, epId, clusterId) {
-  selectedIeee = dev.ieee;
+  selectedIp6 = dev.ip6;
   $("targetAddr").value = dev.ip6;
   localStorage.setItem("zb_target", dev.ip6);
   const ep = epId || +Object.keys(dev.endpoints)[0] || 1;
@@ -732,9 +725,9 @@ function selectReportedDevice(dev, epId, clusterId) {
   }
   updateHex();
   document.querySelectorAll(".dev-card").forEach(c => {
-    c.classList.toggle("selected", c.querySelector(".dev-ieee span").textContent === dev.ieee);
+    c.classList.toggle("selected", c.dataset.ip6 === dev.ip6);
   });
-  toast(`Wybrano ${dev.ieee} (EP ${ep})`);
+  toast(`Wybrano ${dev.ip6} (EP ${ep})`);
 }
 
 async function clearDevices() {
@@ -784,7 +777,7 @@ function appendLog(ev) {
       : "Nieprawidłowy format APSDE";
     div.innerHTML = `
       <div class="msg-top">
-        <span><span class="badge ${ev.dir}">${ev.dir}</span> ${ev.ts} | <b>${ev.ieee || ev.ip6}</b></span>
+        <span><span class="badge ${ev.dir}">${ev.dir}</span> ${ev.ts} | <b>${ev.ip6}</b></span>
         <span>${ev.length} B <button style="padding:1px 6px;font-size:10px" class="copy-btn">→ APSDE</button></span>
       </div>
       <div class="msg-summary">${f ? f.summary : "?"}</div>
@@ -792,7 +785,7 @@ function appendLog(ev) {
       <div class="msg-raw">RAW: ${ev.raw_hex}</div>
     `;
     div.querySelector(".copy-btn").onclick = () => loadToZbBuilder(ev);
-    div.dataset.search = `${ev.dir} ${ev.ip6} ${ev.ieee} ${hdr} ${f ? f.summary : ""} ${ev.raw_hex}`.toLowerCase();
+    div.dataset.search = `${ev.dir} ${ev.ip6} ${hdr} ${f ? f.summary : ""} ${ev.raw_hex}`.toLowerCase();
   } else {
     const hdr = f
       ? `CMD 0x${f.cmd.toString(16).padStart(2,"0")} (${f.cmd_name}) | TSN ${f.tsn} | Len ${f.length} B`
@@ -807,7 +800,7 @@ function appendLog(ev) {
       <div class="msg-raw">RAW: ${ev.raw_hex}</div>
     `;
     div.querySelector(".copy-btn").onclick = () => loadToMgmtBuilder(ev);
-    div.dataset.search = `${ev.dir} ${ev.ip6} ${ev.ieee} ${hdr} ${f ? f.summary : ""} ${ev.raw_hex}`.toLowerCase();
+    div.dataset.search = `${ev.dir} ${ev.ip6} ${hdr} ${f ? f.summary : ""} ${ev.raw_hex}`.toLowerCase();
   }
 
   const list = $(ch + "LogList");

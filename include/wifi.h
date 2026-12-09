@@ -8,12 +8,14 @@
 #include "lwip/ip_addr.h"
 #include "lwip/tcpip.h"
 
+#define WIFI_SSID   "Orange_Swiatlowod_CCF0"
+#define WIFI_PASS   "fakinrol"
 // #define WIFI_SSID   "Konwaliowa 19D"
 // #define WIFI_PASS   "MK1234ak"
 // #define WIFI_SSID   "Honor Magic V6"
 // #define WIFI_PASS   "1234abcd"
-#define WIFI_SSID   "ZTE T3000"
-#define WIFI_PASS   "SwietaRodzinka36"
+// #define WIFI_SSID   "ZTE T3000"
+// #define WIFI_PASS   "SwietaRodzinka36"
 
 #define WIFI_GATEWAY_PORT   (3636)
 #define WIFI_MGMT_PORT      (9009)

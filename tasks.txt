@@ -4,7 +4,7 @@
 - [wifi.c/netif_handler] wifi reconnection system
 
 
-
+- [zigbee.c/zigbee_handler] zigbee formation after reboot (not fabric start), event_group bits
 - [wifi.c/netif_handler] add IPv6 list on reconnection
 - [gateway.c] IPv6 address network part choice (dynamic or not)
 - [wifi.c] adding ntp server, time synchronisation and change of time cluster 
