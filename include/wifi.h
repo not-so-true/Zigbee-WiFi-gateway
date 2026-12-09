@@ -15,11 +15,12 @@
 #define WIFI_SSID   "ZTE T3000"
 #define WIFI_PASS   "SwietaRodzinka36"
 
-#define WIFI_SERVER_ADDR    "fe80::8afd:c139:1a6a:41af"
 #define WIFI_GATEWAY_PORT   (3636)
 #define WIFI_MGMT_PORT      (9009)
 
 extern esp_netif_t* wifi_netif;
+extern QueueHandle_t wifi_tx_queue;
+extern QueueHandle_t mgmt_tx_queue;
 
 void wifi_init(void);
 
@@ -27,9 +28,11 @@ void wifi_handler(void* arg, esp_event_base_t event_base, int32_t event_id, void
 
 void ip_handler(void* arg, esp_event_base_t event_base, int32_t event_id, void* event_data);
 
-void udp_set_server(void /*esp_ip_addr_t* ip*/);
-
 void udp_rx_callback(void* arg, struct udp_pcb* pcb, struct pbuf* packet, const ip_addr_t* addr, u16_t port);
+
+void mgmt_tx_task(void *pvParameters);
+
+void mgmt_rx_task(void *pvParameters);
 
 void wifi_tx_task(void *pvParameters);
 

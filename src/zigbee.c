@@ -2,9 +2,8 @@
 #include "gateway.h"
 #include "zigbee.h"
 #include "wifi.h"
+#include "mgmt.h"
 #include "tools.h"
-
-QueueHandle_t wifi_tx_queue;
 
 static atomic_uint pending = 0;
 static uint8_t aps_counter = 0;
@@ -60,16 +59,17 @@ static esp_err_t zigbee_init_descriptors(void) {
 static bool is_cluster_to_bind(uint16_t cluster_id) {
     switch (cluster_id) {
         case 0x0000: // Basic
-        case 0x0002: // Device Temperature Config
         case 0x0003: // Identify
         case 0x0004: // Groups
         case 0x0005: // Scenes
+        case 0x0007: // Switch Configuration
         case 0x000A: // Time
+        case 0x0015: // Commissioning
         case 0x0019: // OTA Upgrade
         case 0x0021: // Green Power
         case 0x0500: // IAS Zone
         case 0x0704: // Tunneling
-        case 0x0B05: // Diagnostics
+        case 0x0B01: // Meter Identification
         case 0x1000: // Touchlink
             return false;
         default:
@@ -77,51 +77,17 @@ static bool is_cluster_to_bind(uint16_t cluster_id) {
     }
 }
 
-// static void nwk_mgmt_bind_callback(const ezb_zdo_nwk_mgmt_bind_req_result_t* result, void* user_ctx) {
-//     ezb_err_t err = result->error;
-//     ESP_RETURN_VOID_ON_ERROR(esp_zigbee_err_to_esp(err), TAG_ZIGBEE, "Error occured, code: 0x%04x", err);
-
-//     ezb_zdp_status_t status = result->rsp->status;
-//     uint8_t entries = result->rsp->binding_table_list_count;
-//     ezb_zdp_nwk_mgmt_bind_table_entry_t* list = result->rsp->binding_table_list;
-
-//     if (status != EZB_ZDP_STATUS_SUCCESS) {
-//         ESP_LOGE(TAG_ZIGBEE, "Failure at nwk_mgmt_bind, status: %02x", status);
-//         program_state_post(ERROR);
-
-//         return;
-//     }
-
-//     for(uint8_t i = 0; i < entries; i++) {
-//         uint16_t cluster_id = list[i].cluster_id;
-//         ezb_extaddr_t device_addr = list[i].src_addr;
-//         ezb_extaddr_t coord_addr = list[i].dst_addr.extended_addr;
-
-//         ESP_LOGI(TAG_ZIGBEE, "cluster 0x%04x, device_addr " IEEESTR ", coord_addr " IEEESTR, cluster_id, IEEE2STR(device_addr.u64), IEEE2STR(coord_addr.u64));
-//     }
-// }
-
-// static void verify_device_bindings(uint16_t short_addr) {
-//     ezb_zdo_nwk_mgmt_bind_req_t req = {
-//         .dst_nwk_addr = short_addr,
-//         .field = { .start_index = 0 },
-//         .cb = nwk_mgmt_bind_callback
-//     };
-
-//     ezb_zdo_nwk_mgmt_bind_req(&req);
-// }
-
 static void zdo_bind_callback(const ezb_zdp_bind_req_result_t *result, void *user_ctx) {
     pending--;
 
-    if (pending == 0) ESP_LOGI(TAG_ZIGBEE, "ZDO Interview and Binding finished");
-
     ezb_err_t err = result->error;
-    ESP_RETURN_VOID_ON_ERROR(esp_zigbee_err_to_esp(err), TAG_ZIGBEE, "Error occured, code: 0x%04x", err);
+    if (err == EZB_ERR_NONE) {
+        ezb_zdp_status_t status = result->rsp->status;
+        ESP_LOGD(TAG_ZIGBEE, "Done at zdo_bind_req, status: 0x%02x", status);
+    } else
+        ESP_LOGE(TAG_ZIGBEE, "Error occured, code: 0x%04x", err);
 
-    ezb_zdp_status_t status = result->rsp->status;
-
-    ESP_LOGD(TAG_ZIGBEE, "Done at zdo_bind_req, status: 0x%02x", status);
+    if (pending == 0) ESP_LOGI(TAG_ZIGBEE, "ZDO Interview and Binding finished");
 }
 
 static void zdo_simple_desc_callback(const ezb_zdo_simple_desc_req_result_t *result, void *user_ctx) {
@@ -166,43 +132,107 @@ static void zdo_simple_desc_callback(const ezb_zdo_simple_desc_req_result_t *res
     uint8_t in_count  = desc.app_input_cluster_count;
     uint8_t out_count = desc.app_output_cluster_count;
     
-    struct {
-        uint16_t cluster_id;
-        bool is_binded;
-    } clusters[510] = {0};
+    uint16_t binded_clusters[255] = {0};
 
-    uint8_t cluster_counter = 0;
+    mgmt_frame_t report_input = {
+        .cmd  = MGMT_CMD_REPORT_ED,
+        .length  = 10,
+        .data[0] = TOOLS_GET_BYTE(ieee_addr.u64, 0),
+        .data[1] = TOOLS_GET_BYTE(ieee_addr.u64, 1),
+        .data[2] = TOOLS_GET_BYTE(ieee_addr.u64, 2),
+        .data[3] = TOOLS_GET_BYTE(ieee_addr.u64, 3),
+        .data[4] = TOOLS_GET_BYTE(ieee_addr.u64, 4),
+        .data[5] = TOOLS_GET_BYTE(ieee_addr.u64, 5),
+        .data[6] = TOOLS_GET_BYTE(ieee_addr.u64, 6),
+        .data[7] = TOOLS_GET_BYTE(ieee_addr.u64, 7),
+        .data[8] = desc.ep_id,
+        .data[9] = MGMT_SERVER_CLUSTER(in_count), // obcięcie do 7b, bo najczęściej mniej niż 128 
+    };
 
     // klastry input (Server)
     for (uint8_t i = 0; i < in_count; i++) {
-        clusters[i].cluster_id == desc.app_cluster_list[i];
-        ESP_LOGI(TAG_ZIGBEE, "Cluster discovered, type: server, id: 0x%04x", desc.app_cluster_list[i]);
+        uint16_t current_cluster = desc.app_cluster_list[i];
+
+        // zapis do ramki MGMT dla serwera
+        report_input.data[report_input.length] = (uint8_t) TOOLS_GET_BYTE(current_cluster, 0);
+        report_input.length++;
+        report_input.data[report_input.length] = (uint8_t) TOOLS_GET_BYTE(current_cluster, 1);
+        report_input.length++;
+
+        ESP_LOGI(TAG_ZIGBEE, "Cluster discovered, type: server, id: 0x%04x", current_cluster);
         
-        if (is_cluster_to_bind(desc.app_cluster_list[i]) && desc.ep_id < 0xf1) {
-            clusters[i].is_binded = true;
+        if (is_cluster_to_bind(current_cluster) && desc.ep_id < 0xf1) {
+            binded_clusters[i] = current_cluster;
+            
+            ESP_LOGD(TAG_ZIGBEE, "Binding 0x%04x from endpoint %d...", current_cluster, desc.ep_id);
 
-            req.field.cluster_id = desc.app_cluster_list[i];
-            ESP_LOGD(TAG_ZIGBEE, "Binding 0x%04x from endpoint %d...", req.field.cluster_id, req.field.src_ep);
-
+            req.field.cluster_id = current_cluster;
             ezb_zdo_bind_req(&req);
             
             pending++;
         }
+
+        vTaskDelay(pdMS_TO_TICKS(5));
     }
+
+    if (xQueueSend(mgmt_tx_queue, &report_input, pdMS_TO_TICKS(10000)) == errQUEUE_FULL)
+        ESP_LOGE(TAG_MGMT, "Error at TX, frame processing timeout");
+    else
+        program_state_post(PROCESSING);
+
+    mgmt_frame_t report_output = {
+        .cmd  = MGMT_CMD_REPORT_ED,
+        .length  = 10,
+        .data[0] = TOOLS_GET_BYTE(ieee_addr.u64, 0),
+        .data[1] = TOOLS_GET_BYTE(ieee_addr.u64, 1),
+        .data[2] = TOOLS_GET_BYTE(ieee_addr.u64, 2),
+        .data[3] = TOOLS_GET_BYTE(ieee_addr.u64, 3),
+        .data[4] = TOOLS_GET_BYTE(ieee_addr.u64, 4),
+        .data[5] = TOOLS_GET_BYTE(ieee_addr.u64, 5),
+        .data[6] = TOOLS_GET_BYTE(ieee_addr.u64, 6),
+        .data[7] = TOOLS_GET_BYTE(ieee_addr.u64, 7),
+        .data[8] = desc.ep_id,
+        .data[9] = MGMT_SERVER_CLUSTER(out_count), // obcięcie do 7b, bo najczęściej mniej niż 128 
+    };
 
     // klastry output (Client)
     for (uint8_t i = in_count; i < in_count + out_count; i++) {
-        ESP_LOGI(TAG_ZIGBEE, "Cluster discovered, type: client, id: 0x%04x", desc.app_cluster_list[i]);
+        uint16_t current_cluster = desc.app_cluster_list[i];
 
-        if (is_cluster_to_bind(desc.app_cluster_list[i]) && desc.ep_id < 0xf1) {
-            req.field.cluster_id = desc.app_cluster_list[i];
-            ESP_LOGD(TAG_ZIGBEE, "Binding 0x%04x from endpoint %d...", req.field.cluster_id, req.field.src_ep);
-            
-            ezb_zdo_bind_req(&req);
-            
-            pending++;
+        // zapis do ramki MGMT dla serwera
+        report_input.data[report_input.length] = (uint8_t) TOOLS_GET_BYTE(current_cluster, 0);
+        report_input.length++;
+        report_input.data[report_input.length] = (uint8_t) TOOLS_GET_BYTE(current_cluster, 1);
+        report_input.length++;
+
+        ESP_LOGI(TAG_ZIGBEE, "Cluster discovered, type: client, id: 0x%04x", current_cluster);
+
+        if (is_cluster_to_bind(current_cluster) && desc.ep_id < 0xf1) {
+            bool was_binded = false;
+            for (uint8_t j = 0; j < in_count; j++) {
+                if (binded_clusters[j] != 0)
+                    was_binded = binded_clusters[j] == current_cluster ? true : false;
+                else
+                    break;
+            }
+
+            if (!was_binded) {
+                ESP_LOGD(TAG_ZIGBEE, "Binding 0x%04x from endpoint %d...", current_cluster, desc.ep_id);
+                
+                req.field.cluster_id = current_cluster;
+                ezb_zdo_bind_req(&req);
+                
+                pending++;
+            }
         }
+
+        vTaskDelay(pdMS_TO_TICKS(5));
     }
+
+    if (xQueueSend(mgmt_tx_queue, &report_output, pdMS_TO_TICKS(10000)) == errQUEUE_FULL)
+        ESP_LOGE(TAG_MGMT, "Error at TX, frame processing timeout");
+    else
+        program_state_post(PROCESSING);
 }
 
 static void zdo_active_ep_callback(const ezb_zdo_active_ep_req_result_t *result, void *user_ctx) {
@@ -273,7 +303,6 @@ void zigbee_init(void) {
     ESP_ERROR_CHECK(zigbee_init_descriptors());
 
     ezb_app_signal_add_handler(zigbee_handler);
-    //ezb_zcl_raw_command_handler_register(zigbee_rx_callback);
     ezb_apsde_data_indication_handler_register(zigbee_rx_callback);
     
     // ezb_mem_config_t zigbee_memory_cfg = {
@@ -340,9 +369,9 @@ bool zigbee_handler(const ezb_app_signal_t* signal) {
 
                     ESP_LOGI(TAG_ZIGBEE, "Device reboot, network recreated");
                     program_state_post(DONE);
-
-                    xEventGroupSetBits(event_group, ZIGBEE_BIT);
                 }
+
+                xEventGroupSetBits(event_group, ZIGBEE_BIT);
             } else {
                 ESP_LOGE(TAG_ZIGBEE, "Network initialisation failure (status: 0x%02x), retrying...", params.status);
                 program_state_post(ERROR);
@@ -451,6 +480,8 @@ bool zigbee_handler(const ezb_app_signal_t* signal) {
                 ESP_LOGI(TAG_ZIGBEE, "Left the network, will try to rejoin");
             else
                 ESP_LOGI(TAG_ZIGBEE, "Left the network");
+
+            xEventGroupClearBits(event_group, ZIGBEE_BIT);
             break;
         }
         case EZB_ZDO_SIGNAL_ERROR: {
@@ -486,9 +517,11 @@ bool zigbee_rx_callback(const ezb_apsde_data_ind_t *ind) {
         case EZB_ADDR_MODE_SHORT: {
             ezb_shortaddr_t short_addr = ind->src_address.u.short_addr;
             const zigbee_device_t* device = gateway_find_device_by_short(short_addr);
-            if (device == NULL)
-                ezb_address_extended_by_short(short_addr, &frame.addr.ieee);
-            else
+            if (device == NULL) {
+                ezb_extaddr_t ext_addr = {0};
+                ezb_address_extended_by_short(short_addr, &ext_addr);
+                frame.addr.ieee = ext_addr.u64;
+            } else
                 frame.addr.ieee = device->ieee_addr;
             break;
         }
@@ -538,51 +571,17 @@ bool zigbee_rx_callback(const ezb_apsde_data_ind_t *ind) {
 
     if (frame.payload.length > 0) 
         memcpy(frame.payload.payload, ind->asdu + offset, (size_t) frame.payload.length);
-    
-    ezb_zcl_status_t rsp_status = EZB_ZCL_STATUS_SUCCESS;
 
-    if (xQueueSend(wifi_tx_queue, &frame, 0) != errQUEUE_FULL)
+    if (xQueueSend(wifi_tx_queue, &frame, pdMS_TO_TICKS(10000)) == errQUEUE_FULL)
+        ESP_LOGE(TAG_ZIGBEE, "Error at RX, frame processing timeout");
+    else
         program_state_post(PROCESSING);
-    else 
-        rsp_status = EZB_ZCL_STATUS_FAIL;
-    
-    // bool def_rsp_needed = frame.payload.frame_control.dis_def_rsp == EZB_ZCL_FRAME_ENABLE_DEFAULT_RESPONSE && 
-    //                         !(frame.payload.frame_control.frame_type == EZB_ZCL_FRAME_TYPE_COMMON &&
-    //                         frame.payload.cmd_id == EZB_ZCL_CMD_DEFAULT_RESPONSE);
-
-    // // obsługa default response
-    // if (def_rsp_needed) {
-    //     ezb_zcl_default_rsp_cmd_t req = {
-    //         .cmd_ctrl = {
-    //             .dst_addr = {
-    //                 .addr_mode = EZB_ADDR_MODE_SHORT,
-    //                 .u.short_addr = ind->src_address.u.short_addr,
-    //             },
-    //             .dst_ep     = frame.src_ep,
-    //             .src_ep     = frame.dst_ep,
-    //             .cluster_id = frame.cluster_id,
-    //             .manuf_code = frame.payload.manuf_code_MSB << 8 & frame.payload.manuf_code_LSB,
-    //             .fc = {
-    //                 .manuf_specific  = frame.payload.frame_control.manuf_spec,
-    //                 .direction       = !frame.payload.frame_control.direction,
-    //                 .dis_default_rsp = EZB_ZCL_FRAME_DISABLE_DEFAULT_RESPONSE,
-    //             }
-    //         },
-    //         .payload = {
-    //             .tsn = frame.payload.TSN,
-    //             .rsp_to_cmd  = frame.payload.cmd_id,
-    //             .status_code = rsp_status
-    //         }
-    //     };
-
-    //     ezb_zcl_default_rsp_cmd_req(&req);
-    // }
 
     return true;
 }
 
-void zigbee_start_pairing(void) {
-    ZIGBEE_LOCK(ezb_bdb_open_network(120));
+void zigbee_start_pairing(uint8_t duration) {
+    ZIGBEE_LOCK(ezb_bdb_open_network(duration));
 }
 
 void zigbee_print_network_info(void) {

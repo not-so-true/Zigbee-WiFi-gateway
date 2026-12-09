@@ -16,11 +16,11 @@
 #define SYSTEM_BIT  BIT0
 #define ZIGBEE_BIT  BIT1
 #define WIFI_BIT    BIT2
-#define MATTER_BIT  BIT3
-#define OTHER_BIT   BIT4
+#define OTHER_BIT   BIT3
 
 #define TAG_SYSTEM  "---> SYSTEM"
 #define TAG_LED     "---> LED"
+#define TAG_MGMT    "---> MGMT"
 #define TAG_WIFI    "---> WIFI"
 #define TAG_ZIGBEE  "---> ZIGBEE"
 

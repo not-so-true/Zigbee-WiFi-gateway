@@ -2,18 +2,23 @@
 #include "gateway.h"
 #include "zigbee.h"
 #include "wifi.h"
+#include "mgmt.h"
 #include "tools.h"
 
-esp_netif_t* wifi_netif;
-QueueHandle_t zigbee_tx_queue;
+esp_netif_t*  wifi_netif;
+QueueHandle_t wifi_tx_queue;
+QueueHandle_t wifi_rx_queue;
+QueueHandle_t mgmt_tx_queue;
+QueueHandle_t mgmt_rx_queue;
 
-static ip_addr_t SERVER_IP;
+static ip_addr_t SERVER_IP = {0};
 static struct udp_pcb* udp_gateway_socket = NULL;
 static struct udp_pcb* udp_mgmt_socket = NULL;
+static uint8_t mgmt_counter = 0;
 
 
 
-/* inicjalizacja socketów UDP, należy wywołać razem z udp_set_server()! */
+/* inicjalizacja socketów, należy wywołać razem z udp_set_server()! */
 static esp_err_t udp_socket_init(void) {
     esp_err_t err = ESP_FAIL;
 
@@ -58,7 +63,9 @@ void wifi_init(void) {
 
     ESP_ERROR_CHECK(esp_wifi_start());
 
-    zigbee_tx_queue = xQueueCreate(12, sizeof(zigbee_apsde_frame_t));
+    mgmt_tx_queue = xQueueCreate(4, sizeof(mgmt_frame_t));
+    mgmt_rx_queue = xQueueCreate(4, sizeof(mgmt_frame_t));
+    wifi_rx_queue = xQueueCreate(12, sizeof(zigbee_apsde_frame_t));
 
     ESP_LOGI(TAG_WIFI, "Initialized successfully");
 }
@@ -68,8 +75,6 @@ void wifi_handler(void* arg, esp_event_base_t event_base, int32_t event_id, void
     case WIFI_EVENT_STA_START: {
         program_state_post(PROCESSING);
         udp_socket_init();
-        udp_set_server();
-        esp_wifi_connect();
         break;
     }
     case WIFI_EVENT_STA_CONNECTED: {
@@ -83,15 +88,10 @@ void wifi_handler(void* arg, esp_event_base_t event_base, int32_t event_id, void
     }
     case WIFI_EVENT_STA_DISCONNECTED: {
         wifi_event_sta_disconnected_t sta_disconnected = *((wifi_event_sta_disconnected_t*) event_data);
-        ESP_LOGI(TAG_WIFI, "Connection with \"%s\" lost (reason: %d), retrying...", sta_disconnected.ssid, sta_disconnected.reason);
+        ESP_LOGI(TAG_WIFI, "Connection with \"%s\" lost (reason: %d)", sta_disconnected.ssid, sta_disconnected.reason);
         program_state_post(ERROR);
 
-        if (wifi_tx_handle != NULL && wifi_rx_handle != NULL) {
-            vTaskSuspend(wifi_tx_handle);
-            vTaskSuspend(wifi_rx_handle);
-        }
-        
-        esp_wifi_connect();
+        xEventGroupClearBits(event_group, WIFI_BIT);
         break;
     }
     default:
@@ -104,12 +104,6 @@ void ip_handler(void* arg, esp_event_base_t event_base, int32_t event_id, void* 
     switch (event_id) {
     case IP_EVENT_STA_GOT_IP: {
         xEventGroupSetBits(event_group, WIFI_BIT);
-
-        if (wifi_tx_handle != NULL && wifi_rx_handle != NULL) {
-            vTaskResume(wifi_rx_handle);
-            vTaskResume(wifi_tx_handle);
-        }
-        
         break;
     }
     case IP_EVENT_GOT_IP6: {
@@ -132,20 +126,7 @@ void ip_handler(void* arg, esp_event_base_t event_base, int32_t event_id, void* 
     }
 }
 
-void udp_set_server(void /*esp_ip_addr_t* ip*/) {
-    // funkcyjne ustawianie adresu IPv4/IPv6
-    // if (ip->type == ESP_IPADDR_TYPE_V6) {
-    //     esp_ip6_addr_t* ip6 = &ip->u_addr.ip6;
-    //     SERVER_IP = IPADDR6_INIT(ip6->addr[0], ip6->addr[1], ip6->addr[2], ip6->addr[3]);
-    // }
-    // else if (ip->type == ESP_IPADDR_TYPE_V4) {
-    //     esp_ip4_addr_t* ip4 = &ip->u_addr.ip4;
-    //     SERVER_IP = IPADDR4_INIT(ip4->addr);
-    // }
 
-    // parsowanie tesktu na adres IPv6
-    ipaddr_aton(WIFI_SERVER_ADDR, &SERVER_IP);
-}
 
 /* callback wywoływany w wątku lwIP przy odbiorze pakietu UDP */
 void udp_rx_callback(void* arg, struct udp_pcb* pcb, struct pbuf* packet, const ip_addr_t* addr, u16_t port) {
@@ -153,9 +134,47 @@ void udp_rx_callback(void* arg, struct udp_pcb* pcb, struct pbuf* packet, const 
 
     switch(pcb->local_port) {
         case WIFI_MGMT_PORT: {
-            // obsługa bramki
-            break;
-        }
+            uint16_t total_length = packet->tot_len;
+
+            // odrzucenie za krótkich pakietów
+            if (total_length < MGMT_FRAME_HEADER) {
+                ESP_LOGE(TAG_MGMT, "Error at RX, packet too short");
+                pbuf_free(packet);
+                return;
+            }
+
+            // odrzucenie za długich pakietów
+            if (total_length > MGMT_FRAME_HEADER + MGMT_MAX_LENGTH) {
+                ESP_LOGE(TAG_MGMT, "Error at RX from, packet too long");
+                pbuf_free(packet);
+                return;
+            }
+
+            mgmt_frame_t frame = {0};
+
+            // pobranie adresu docelowego ramki UDP
+            esp_ip6_addr_t ip6 = {0};
+            memcpy(&ip6.addr, ip_2_ip6(ip_current_dest_addr()), sizeof(ip6.addr));
+
+            ezb_extaddr_t dst_addr = {0};
+            gateway_ieee_from_ipv6(&dst_addr.u64, &ip6);
+
+            ezb_extaddr_t coord_addr = {0};
+            ezb_get_extended_address(&coord_addr);
+
+            // weryfikacja adresacji ramki MGMT
+            if (memcmp(&dst_addr, &coord_addr, sizeof(ezb_extaddr_t)) != 0) {
+                pbuf_free(packet);
+                return;
+            }
+
+            pbuf_copy_partial(packet, &frame, total_length, 0);
+
+            if (xQueueSend(mgmt_rx_queue, &frame, pdMS_TO_TICKS(10000)) == errQUEUE_FULL)
+                ESP_LOGE(TAG_MGMT, "Error at RX, frame processing timeout");
+            else
+                program_state_post(PROCESSING);
+        } break;
         case WIFI_GATEWAY_PORT: {
             uint16_t total_length = packet->tot_len;
 
@@ -206,14 +225,11 @@ void udp_rx_callback(void* arg, struct udp_pcb* pcb, struct pbuf* packet, const 
             if (frame.payload.length > 0)
                 pbuf_copy_partial(packet, &frame.payload.payload, frame.payload.length, position);
             
-            if (xQueueSend(zigbee_tx_queue, &frame, 0) != errQUEUE_FULL) {
+            if (xQueueSend(wifi_rx_queue, &frame, pdMS_TO_TICKS(10000)) == errQUEUE_FULL)
+                ESP_LOGE(TAG_WIFI, "Error at RX, frame processing timeout");
+            else
                 program_state_post(PROCESSING);
-            } else {
-                // reakcja na błąd
-            }
-
-            break;
-        }
+        } break;
         default: {
             ESP_LOGW(TAG_WIFI, "Unhandled UDP packet from "IPV6STR" on port %d", IPV62STR(addr->u_addr.ip6), pcb->local_port);
         }
@@ -222,13 +238,128 @@ void udp_rx_callback(void* arg, struct udp_pcb* pcb, struct pbuf* packet, const 
     pbuf_free(packet);
 }
 
+void mgmt_tx_task(void *pvParameters) {
+    err_t err = ERR_OK;
+    mgmt_frame_t frame = {0};
+
+    while (1) {
+        xEventGroupWaitBits(event_group, WIFI_BIT, pdFALSE, pdTRUE, portMAX_DELAY);
+
+        if (xQueueReceive(mgmt_tx_queue, &frame, portMAX_DELAY) == pdTRUE) {
+            uint16_t total_length = MGMT_FRAME_HEADER + frame.length;
+            
+            struct pbuf* packet = pbuf_alloc(PBUF_TRANSPORT, total_length, PBUF_RAM);
+
+            if (frame.cmd != MGMT_CMD_ACK) {
+                frame.TSN = mgmt_counter;
+                mgmt_counter++;
+            }
+                
+            memcpy(packet->payload, &frame, total_length);
+
+            LOCK_TCPIP_CORE();
+            // trzykrotna próba wysłania pakietu
+            for (int8_t i = 3; i > 0; i--) {
+                err = udp_sendto(udp_mgmt_socket, packet, &SERVER_IP, WIFI_MGMT_PORT);
+                if (err == ERR_OK) {
+                    ESP_LOGD(TAG_MGMT, "TX with TSN %d", frame.TSN);
+                    program_state_post(DONE);
+                    break;
+                }
+                vTaskDelay(pdMS_TO_TICKS(5));
+            }
+            UNLOCK_TCPIP_CORE();
+            
+            if (err != ERR_OK) {
+                ESP_LOGW(TAG_MGMT, "Error at TX, (code: %d)", err);
+                program_state_post(ERROR);
+            }
+
+            pbuf_free(packet);
+            memset(&frame, 0, sizeof(mgmt_frame_t));
+
+            err = ERR_OK; // czyszczenie błędu
+        }
+    }
+
+    vTaskDelete(NULL);
+}
+
+void mgmt_rx_task(void *pvParameters) {
+    mgmt_frame_t frame = {0};
+
+    while (1) {
+        xEventGroupWaitBits(event_group, WIFI_BIT, pdFALSE, pdTRUE, portMAX_DELAY);
+
+        if (xQueueReceive(mgmt_rx_queue, &frame, portMAX_DELAY) == pdTRUE) {
+            if (frame.cmd != MGMT_CMD_ACK) {
+                mgmt_frame_t rsp = {
+                    .cmd = MGMT_CMD_ACK,
+                    .TSN = frame.TSN
+                };
+
+                xQueueSend(mgmt_tx_queue, &rsp, 0);
+            }
+
+            switch (frame.cmd) {
+                case MGMT_CMD_ACK: {
+                    if (frame.length > 0)
+                        ESP_LOGD(TAG_MGMT, "ACK for TSN %d, status: 0x%02X", frame.TSN, frame.data[0]);
+                    else
+                        ESP_LOGD(TAG_MGMT, "ACK for TSN %d", frame.TSN);
+                } break;
+                case MGMT_CMD_SET_WIFI: {
+                    wifi_config_t new_wifi_cfg = {
+                        .sta = {
+                            .failure_retry_cnt = 4
+                        },
+                    };
+
+                    strncpy((char*) new_wifi_cfg.sta.ssid,     (const char*) frame.data,        sizeof(new_wifi_cfg.sta.ssid));
+                    strncpy((char*) new_wifi_cfg.sta.password, (const char*) (frame.data + 32), sizeof(new_wifi_cfg.sta.password));
+
+                    esp_wifi_disconnect();
+                    esp_wifi_set_config(WIFI_IF_STA, &new_wifi_cfg);
+                    esp_wifi_connect();
+                } break;
+                case MGMT_CMD_SET_SERVER: {
+                    if (frame.length != 16) break;
+
+                    esp_ip6_addr_t ip6 = {0};
+                    memcpy(&ip6.addr, &frame.data, 4 * sizeof(uint32_t));
+
+                    SERVER_IP.u_addr.ip6.addr[0] = ip6.addr[0];
+                    SERVER_IP.u_addr.ip6.addr[1] = ip6.addr[1];
+                    SERVER_IP.u_addr.ip6.addr[2] = ip6.addr[2];
+                    SERVER_IP.u_addr.ip6.addr[3] = ip6.addr[3];
+
+                    ESP_LOGI(TAG_MGMT, "Server IPv6 changed to: "IPV6STR, IPV62STR(ip6));
+                } break;
+                case MGMT_CMD_START_PAIRING: {
+                    if (frame.length != 1) break;
+                    zigbee_start_pairing(frame.data[0]);
+                } break;
+                default:
+                    break;
+            }
+
+            memset(&frame, 0, sizeof(mgmt_frame_t));
+        }
+    }
+
+    vTaskDelete(NULL);
+}
+
 void wifi_tx_task(void *pvParameters) {
     struct netif* lwip_netif = (struct netif*) esp_netif_get_netif_impl(wifi_netif);
+    
     err_t err = ERR_OK;
-
     zigbee_apsde_frame_t frame = {0};
 
     while (1) {
+        // blokada zadania jeśli WiFi nie działa
+        xEventGroupWaitBits(event_group, WIFI_BIT, pdFALSE, pdTRUE, portMAX_DELAY);
+
         if (xQueueReceive(wifi_tx_queue, &frame, portMAX_DELAY) == pdTRUE) {
             esp_ip6_addr_t ip6 = {0};
             gateway_ipv6_from_ieee(&ip6, &frame.addr.ieee);
@@ -296,7 +427,10 @@ void wifi_rx_task(void *pvParameters) {
     zigbee_apsde_frame_t frame = {0};
 
     while (1) {
-        if (xQueueReceive(zigbee_tx_queue, &frame, portMAX_DELAY) == pdTRUE) {
+        // blokada zadania jeśli WiFi nie działa
+        xEventGroupWaitBits(event_group, WIFI_BIT, pdFALSE, pdTRUE, portMAX_DELAY);
+
+        if (xQueueReceive(wifi_rx_queue, &frame, portMAX_DELAY) == pdTRUE) {
             uint64_t ieee_addr = 0;
             gateway_ieee_from_ipv6(&ieee_addr, (esp_ip6_addr_t*) &frame.addr);
 

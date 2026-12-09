@@ -1,17 +1,13 @@
 - [gateway.c] verify map init
 - [gateway.c] make API thread safe
-- [wifi.c/wifi_tx_task] udp resend on err
-- [wifi.c/wifi_rx_task] handle queue full error
-- [wifi.c/wifi_rx_task] EZB_ZCL_FRAME_TYPE_COMMON
-- [zigbee.c/zigbee_rx_callback] EZB_ADDR_MODE_GROUP and EZB_ADDR_MODE_NONE handling
-- 
-
-- [gateway.c] IPv6 address network part choice (dynamic or not)
+- [main.c/app_main] choosing wifi and zigbee connection mechanism
 - [wifi.c/netif_handler] wifi reconnection system
+
+
+
+- [wifi.c/netif_handler] add IPv6 list on reconnection
+- [gateway.c] IPv6 address network part choice (dynamic or not)
 - [wifi.c] adding ntp server, time synchronisation and change of time cluster 
            attribute to EZB_ZCL_TIME_TIME_STATUS_SYNCHRONIZED and changing clusters to bind (0x000A)
-- [wifi.c/netif_handler] add IPv6 list on reconnection
-- [main.c/app_main] choosing wifi and zigbee connection mechanism
-- [wifi.c/netif_handler] choosing where to init Zigbee stack and WiFi
 - [zigbee.c/zigbee_handler] EZB_NWK_SIGNAL_NETWORK_STATUS implementation
 - [zigbee.c/zigbee_handler] EZB_NWK_SIGNAL_PANID_CONFLICT_DETECTED implementation

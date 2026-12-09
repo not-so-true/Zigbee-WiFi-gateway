@@ -3,7 +3,9 @@
 
 #include "led_strip.h"
 
-#define LED_GPIO_PIN 8
+#define TOOLS_LED_PIN 8
+
+#define TOOLS_GET_BYTE(data, pos) (data >> pos)
 
 void led_init(void);
 

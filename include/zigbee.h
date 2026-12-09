@@ -81,8 +81,6 @@ typedef struct {
     zigbee_zcl_frame_t payload;
 } zigbee_apsde_frame_t;
 
-extern QueueHandle_t wifi_tx_queue;
-
 void zigbee_init(void);
 
 void zigbee_stack_task(void* pvParameters);
@@ -91,7 +89,7 @@ bool zigbee_handler(const ezb_app_signal_t* signal);
 
 bool zigbee_rx_callback(const ezb_apsde_data_ind_t *ind);
 
-void zigbee_start_pairing(void);
+void zigbee_start_pairing(uint8_t duration);
 
 void zigbee_print_network_info(void);
 
